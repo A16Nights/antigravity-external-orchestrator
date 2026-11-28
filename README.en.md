@@ -100,6 +100,7 @@ Real-time inline MCP App progress cards, execution monitor, full tool-call trace
   - Long-form drafting / summarization / translation / batch formatting → delegate to `worker_generate`.
 - **Smart PreInvocation Reminder (`hooks/pre-invocation.mjs`)**:
   - Automatically detects whether the active primary model is an external custom model: injects per-turn delegation reminders only for external models (with per-turn deduplication) and stays silent on native Antigravity models. Toggleable in the header bar.
+- **Core Delegation Tools Eager by Default (`mcp_config.json`)**: `worker_execute` / `worker_generate` / `worker_list_models` are enabled as eager top-level tools in `mcp_config.json` by default (low-frequency diagnostic tools remain lazy), significantly reducing missed delegations during long primary-agent coding sessions; the same zero-error silent fallback applies when no external provider is configured.
 - **Silent Fallback**: If no external provider is configured or enabled, the primary agent seamlessly executes tasks itself with zero errors or workflow disruption.
 
 ### 2. Multi-Step Autonomous Worker (`worker_execute`) & Single-Turn Generation (`worker_generate`)

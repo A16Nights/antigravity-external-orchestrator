@@ -2,7 +2,18 @@
   "mcpServers": {
     "orchestrator": {
       "command": "node",
-      "args": ["./mcp-server.mjs"]
+      "args": ["./mcp-server.mjs"],
+      "tools": {
+        "worker_execute": {
+          "eager": true
+        },
+        "worker_generate": {
+          "eager": true
+        },
+        "worker_list_models": {
+          "eager": true
+        }
+      }
     }
   }
 }

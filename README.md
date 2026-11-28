@@ -100,6 +100,7 @@
   - 长文本起草 / 总结 / 翻译 / 格式批量转换 → 委派 `worker_generate`。
 - **外接主模型智能前置提醒（`hooks/pre-invocation.mjs`）**：
   - 自动识别当前主模型是否为外接自定义模型：仅在外接模型下注入每轮派单提醒（内置每回合去重），使用 Antigravity 原生模型时自动跳过，零多余开销；支持在面板顶栏一键开关。
+- **核心派单工具默认 eager 顶层常驻（`mcp_config.json`）**：`worker_execute` / `worker_generate` / `worker_list_models` 已在 `mcp_config.json` 中默认启用 eager 顶层常驻（低频诊断工具仍保持 lazy），显著减少主脑连续编码时遗忘派单的情况；未配置外部渠道时依然零报错静默降级。
 - **未配置静默降级**：若当前设备尚未启用任何可用外部渠道，主脑自动静默降级自行完成任务，不报错、不打断工作流。
 
 ### 2. 自主多步执行引擎（`worker_execute`）与单轮生成（`worker_generate`）
