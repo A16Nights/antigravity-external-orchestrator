@@ -40,7 +40,7 @@ const TOOLS = [
         model: { type: "string", description: "可选：显式指定模型 ID" },
         mode: { type: "string", enum: ["readonly", "edit", "full"], description: "工具权限：readonly 仅只读探索；edit 可读写改文件；full 额外允许执行终端命令" },
         contextFiles: { type: "array", items: { type: "string" }, description: "可选：最多 5 个相对 cwd 的文件路径，预加载给执行手作为起始上下文" },
-        maxSteps: { type: "number", description: "可选：最大工具循环步数（默认 18，上限受 config.worker.maxStepsLimit 限制）" },
+        maxSteps: { type: "number", description: "可选：最大工具循环步数（默认 28，上限受 config.worker.maxStepsLimit 限制，默认上限 60）" },
         systemHint: { type: "string", description: "可选：主规划手给执行手的额外约束提示" }
       }
     },
