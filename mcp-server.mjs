@@ -28,12 +28,12 @@ const TOOLS = [
   },
   {
     name: "worker_execute",
-    description: "将多步代码编写、文件阅读/修改、文本批处理或命令检查任务委派给外部执行手模型（如 DeepSeek / OpenAI 兼容渠道），自动完成多步工具调用并返回改动摘要。",
+    description: "将多步代码编写、文件阅读/修改、文本批处理或命令检查任务委派给外部执行手模型（如 DeepSeek / OpenAI 兼容渠道），自动完成多步工具调用并返回改动摘要。反委派边界：单文件 15 行以内的极小微调、强依赖当前对话隐式上下文的修改、或一步即可直接回答的小问题请由主规划手直接完成，勿过度外派。",
     inputSchema: {
       type: "object",
       required: ["task", "cwd"],
       properties: {
-        task: { type: "string", description: "清晰具体的执行指令与完成标准" },
+        task: { type: "string", description: "清晰具体的执行指令与完成标准（续聊时直接写追问或纠偏指令）" },
         cwd: { type: "string", description: "工作目录绝对路径，执行手工具被限制在此目录内（除非全局允许越界）" },
         profile: { type: "string", description: "路由角色名（如 default / coder / fast / reasoner），省略则用默认角色" },
         provider: { type: "string", description: "可选：显式指定渠道 ID（会优先尝试该渠道，失败再按路由 fallback）" },
@@ -41,7 +41,11 @@ const TOOLS = [
         mode: { type: "string", enum: ["readonly", "edit", "full"], description: "工具权限：readonly 仅只读探索；edit 可读写改文件；full 额外允许执行终端命令" },
         contextFiles: { type: "array", items: { type: "string" }, description: "可选：最多 5 个相对 cwd 的文件路径，预加载给执行手作为起始上下文" },
         maxSteps: { type: "number", description: "可选：最大工具循环步数（默认 28，上限受 config.worker.maxStepsLimit 限制，默认上限 60）" },
-        systemHint: { type: "string", description: "可选：主规划手给执行手的额外约束提示" }
+        systemHint: { type: "string", description: "可选：主规划手给执行手的额外约束提示" },
+        resumeRunId: { type: "string", description: "可选：传入近期派单的 runId（默认 15 分钟内有效）无缝续聊并保留上下文与缓存；严格继承原权限与写域，禁止提权" },
+        allowedPaths: { type: "array", items: { type: "string" }, description: "可选：相对 cwd 的写域白名单 Glob（如 ['src/auth/**', 'tests/auth.test.js']），仅限制写操作、不限制读取" },
+        verifyCommand: { type: "string", description: "可选：执行后自检门禁命令（如 'node --check index.js' 或 'npm test'），改完文件后由沙箱自动执行，失败则喂回报错让外部模型自修" },
+        maxFixRounds: { type: "number", description: "可选：配合 verifyCommand 使用的最大自动修复轮次（默认 1，上限 3）" }
       }
     },
     _meta: {
@@ -182,7 +186,7 @@ async function handleLine(line) {
         sendResponse(id, {
           protocolVersion: params?.protocolVersion || "2024-11-05",
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: "external-orchestrator", version: "1.4.4" }
+          serverInfo: { name: "external-orchestrator", version: "1.5.0" }
         });
         break;
       case "ping":

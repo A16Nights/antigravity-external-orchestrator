@@ -19,16 +19,20 @@ description: >-
 
 ## 可用 MCP 工具（`external-orchestrator`）
 1. `worker_list_models`：查看已配置的渠道、模型列表、角色路由（`default` / `coder` / `fast` / `reasoner`）及断路器状态。
-2. `worker_execute(task, cwd, profile?, provider?, model?, mode?, contextFiles?, maxSteps?, systemHint?)`：
+2. `worker_execute(task, cwd, profile?, provider?, model?, mode?, contextFiles?, maxSteps?, systemHint?, resumeRunId?, allowedPaths?, verifyCommand?, maxFixRounds?)`：
    - 派发需要多步读/写/改文件或跑命令的执行任务。
    - `mode`：`readonly`（只读探索）、`edit`（默认，可创建/编辑文件）、`full`（额外允许运行终端命令）。
-   - 执行完成后会返回 `createdFiles`、`modifiedFiles`、`steps`、`usage`、`summary` 和执行轨迹。
+   - `resumeRunId`：复核发现小问题时传上次 `runId` 续聊（默认 15 分钟有效，继承原权限与写域，禁止提权，自动检测文件漂移）。
+   - `allowedPaths`：写域 Glob 白名单，仅限制写操作；越界写入回报在 `blockedWrites`。
+   - `verifyCommand` / `maxFixRounds`：改完自动跑验证命令，失败喂回外部模型自修（默认 1 轮）。
+   - 执行完成后会返回 `createdFiles`、`modifiedFiles`、`blockedWrites`、`snapshotAvailable`、`verifyResult`、`steps`、`usage`、`summary` 和执行轨迹；改砸了可在控制台一键回滚本次派单。
+   - 状态 `loop_stopped` 表示触发了死循环早停，需主脑接手或调整指令。
 3. `worker_generate(prompt, system?, profile?, provider?, model?, temperature?, maxTokens?)`：单轮生成、翻译、总结或文本处理（不触碰文件系统）。
 4. `worker_test_provider(provider, model?)`：测试指定渠道的连通性与延迟。
 5. `worker_history(limit?, runId?)`：查看历史运行概要或单次任务的完整轨迹。
 
 ## 主规划手主动调度流程（重要）
-1. **主动识别可外包任务**：遇到多文件改动、批量编辑、样板代码编写、大范围只读调研、长文本生成/翻译时，主动规划并派单，不必等用户点名；简单问答、小改动和高危不可逆操作由主脑直接完成。
+1. **主动识别可外包任务**：遇到多文件改动、批量编辑、样板代码编写、大范围只读调研、长文本生成/翻译时，主动规划并派单，不必等用户点名；单文件 15 行内微调、强依赖当前对话隐式上下文的修改、简单问答和高危不可逆操作由主脑直接完成。
 2. **先规划再派单**：明确目标、涉及文件和完成标准，再调用 `worker_execute` / `worker_generate`；若当前设备尚无就绪渠道则自动降级由主脑自行完成。
 3. **明确范围与最小权限**：优先使用 `readonly` 或 `edit`，仅在确实需要跑测试/构建命令时传 `mode: "full"`。
 4. **主脑必须复核验收**：拿到 `worker_execute` 返回后，按需抽查关键改动文件或复验结果，再向用户汇报最终结论。

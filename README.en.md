@@ -110,6 +110,17 @@ Real-time inline MCP App progress cards, execution monitor, full tool-call trace
   - `full`: Additionally permits controlled terminal commands inside the workspace with timeout limits and dangerous-command guards.
 - **Deep Dual-Protocol Compatibility**: Supports both OpenAI-compatible APIs (including multi-turn `reasoning_content` pass-through for DeepSeek R1 / Reasoner) and Anthropic `/v1/messages`.
 
+### 2.5 v1.5 Anti-Rework & Safety Upgrades (no new MCP tools, optional `worker_execute` params)
+- **Lightweight Session Resume (`resumeRunId`)**: Pass a recent `runId` with a follow-up instruction to continue from the previous context and reuse prompt cache; sessions are cached for 15 minutes (max 10) and pruned automatically.
+  - **File drift detection**: `sha256` fingerprints of read/written files are re-checked; externally changed files trigger a re-read hint;
+  - **No privilege escalation**: resumes inherit the original `cwd` / `mode` / write scope; escalation or widening returns `RESUME_SECURITY_BLOCKED`, expired sessions return `RUN_EXPIRED`;
+  - **Cross-provider sanitizing**: vendor-specific fields such as `reasoning_content` are stripped when failover switches provider or to a non-reasoning model.
+- **Write Scope Lock (`allowedPaths`)**: Glob allow-list (e.g. `["src/auth/**"]`) restricts writes only, never reads; out-of-scope writes are soft-blocked with `WRITE_BLOCKED` and reported in `blockedWrites`; in `full` mode, terminal commands are audited via `git status`.
+- **Per-Run Atomic Snapshot + One-Click Rollback**: In `edit` / `full` mode, originals are backed up before the first write (new files are marked); restore an entire run from the console run detail (last 50 runs kept).
+- **Post-Edit Verify Gate (`verifyCommand` + `maxFixRounds`)**: Runs a check command (e.g. `node --check` / `npm test`) before handing back; failures are fed back for self-repair (default 1 round, max 3), see `verifyResult`.
+- **Loop Early-Stop**: Repeated identical failing calls or consecutive all-error steps trigger one corrective nudge, then an early stop (`loop_stopped`); optional per-run token budget / wall-time limit. **No automatic model escalation by default** to avoid silent spending on premium models.
+- **Anti-Delegation Guidance**: Tool description, rules, and profile `avoidWhen` statically list tasks not worth delegating; likely over-delegation returns `overDelegatedHint`. The primary prompt is never rewritten dynamically, keeping cache intact.
+
 ### 3. Custom Routing Profiles + Fallback Chains + Circuit Breaker
 - **4 Built-in Profiles + Unlimited Custom Profiles**:
   - Built-in `default`, `coder`, `fast`, and `reasoner` profiles;
@@ -129,6 +140,7 @@ Real-time inline MCP App progress cards, execution monitor, full tool-call trace
 ### 5. Visual Multi-Provider Console & Playground
 - **7 Quick-Add Provider Presets**: DeepSeek, Local Aggregator Gateway, OpenAI-Compatible, Kimi / Moonshot, OpenRouter, Anthropic-Compatible, and Local Ollama; one-click `/v1/models` fetch, multi-keyword filtering, and latency testing.
 - **Interactive Playground**: Test either a routing profile (with live fallback) or a specific `provider:model` pair, inspecting reasoning output, response text, token usage, and failover attempts.
+- **Savings Ledger & Channel Profiles (v1.5)**: A dedicated tab summarizes external tokens, estimated primary-context savings, resume / early-stop / rollback / blocked-write counts, and per `provider / model` success rate, average steps, average duration, and failovers; optional per-1M-token pricing estimates cost (CNY / USD).
 
 ### 6. Unified Azure Suite UI
 - **Neko Glass UI & Azure Theme Center**: Light/dark themes, glass dropdowns & modals, 6 official color presets + dual custom pickers + 4 cross-plugin custom slots, sidebar visibility toggle, standalone fullscreen `Web UI`, and GitHub Release update checks.

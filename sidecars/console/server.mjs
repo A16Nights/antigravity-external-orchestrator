@@ -13,9 +13,11 @@ import { fileURLToPath } from "node:url";
 import { OrchestratorStore, PROVIDER_PRESETS } from "../../lib/store.mjs";
 import { fetchProviderModels, testProvider } from "../../lib/llm-client.mjs";
 import { generateOnce } from "../../lib/executor.mjs";
+import { getRunSnapshotInfo, rollbackRunSnapshot } from "../../lib/guard-snapshot.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = path.join(__dirname, "index.html");
+const V15_JS_PATH = path.join(__dirname, "v15-panels.js");
 const store = new OrchestratorStore();
 
 const PORT = parseInt(
@@ -133,6 +135,17 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === "/healthz") {
     sendJson(res, 200, { ok: true, service: "external-orchestrator-console" });
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/v15-panels.js") {
+    if (fs.existsSync(V15_JS_PATH)) {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(fs.readFileSync(V15_JS_PATH, "utf8"));
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not Found");
     return;
   }
 
@@ -338,7 +351,26 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, 404, { error: "Run not found" });
           return;
         }
-        sendJson(res, 200, { run });
+        const snapshot = getRunSnapshotInfo(store.dataDir, id);
+        sendJson(res, 200, { run: { ...run, snapshot } });
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/run/rollback") {
+        const body = await readBody(req);
+        const runId = String(body.runId || body.id || "").trim();
+        const result = rollbackRunSnapshot(store.dataDir, runId);
+        store.updateRun(runId, { rolledBackAt: result.rolledBackAt });
+        sendJson(res, 200, { ok: true, result, state: buildStatePayload(), analytics: store.getAnalytics() });
+        return;
+      }
+      if (req.method === "GET" && pathname === "/api/analytics") {
+        sendJson(res, 200, { ok: true, analytics: store.getAnalytics() });
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/provider/pricing") {
+        const body = await readBody(req);
+        const provider = store.updateProviderPricing(body.id, body.pricing || body);
+        sendJson(res, 200, { ok: true, provider, state: buildStatePayload(), analytics: store.getAnalytics() });
         return;
       }
       if (req.method === "POST" && pathname === "/api/runs/clear") {

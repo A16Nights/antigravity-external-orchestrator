@@ -453,11 +453,22 @@
       font-size: 13px;
       line-height: 1.65;
       color: var(--text);
-      max-height: 420px;
+      max-height: 600px;
       overflow: auto;
       margin: 6px 0 0 0;
       word-break: break-word;
     }
+    .trace-scroll {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      max-height: 240px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      margin: 6px 0 0 0;
+    }
+    .trace-scroll > div:last-child { margin-bottom: 0 !important; }
     .md-summary h1, .md-summary h2, .md-summary h3, .md-summary h4 {
       margin: 10px 0 6px 0;
       font-weight: 600;
@@ -592,6 +603,7 @@
     <button class="tab active" data-tab="runs" onclick="switchTab('runs')">执行监控</button>
     <button class="tab" data-tab="providers" onclick="switchTab('providers')">模型渠道</button>
     <button class="tab" data-tab="routing" onclick="switchTab('routing')">路由与容灾</button>
+    <button class="tab" data-tab="analytics" onclick="switchTab('analytics')">省流账本</button>
     <button class="tab" data-tab="playground" onclick="switchTab('playground')">在线试跑</button>
     <button class="tab" data-tab="archive" onclick="switchTab('archive')">归档箱 <span id="archived-count-badge" class="badge neutral" style="margin-left:4px;font-size:10px;padding:1px 6px;">0</span></button>
   </nav>
@@ -759,6 +771,10 @@
     </div>
 
     <!-- Tab 4: Playground -->
+    <section id="tab-analytics" class="hidden">
+      <div id="v15-analytics-root"><div class="hint">正在加载省流账本...</div></div>
+    </section>
+
     <section id="tab-playground" class="hidden">
       <p class="subtitle">快速测试当前渠道、角色路由、Fallback 容灾链与模型输出效果（不修改任何本地文件）。</p>
       <div class="card">
@@ -920,6 +936,10 @@
         <label>角色专属 System Prompt（可选）</label>
         <textarea id="prof-modal-sysprompt" rows="3" placeholder="可选：使用该角色执行任务或单轮生成时，自动附加的系统提示词约束..."></textarea>
       </div>
+      <div class="field">
+        <label>不适合外派的场景 avoidWhen（可选，每行一条）</label>
+        <textarea id="prof-modal-avoid" rows="2" placeholder="例如：单文件 15 行以内的局部微调"></textarea>
+      </div>
       <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:4px;font-size:12px;">
         <input id="prof-modal-default-chk" type="checkbox" style="width:auto;" />
         将该角色设为未指定 profile 时的默认调度角色
@@ -1008,10 +1028,12 @@
 
     function switchTab(name) {
       document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-      ["runs", "providers", "routing", "playground", "archive"].forEach((t) => {
-        document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
+      ["runs", "providers", "routing", "analytics", "playground", "archive"].forEach((t) => {
+        const el = document.getElementById("tab-" + t);
+        if (el) el.classList.toggle("hidden", t !== name);
       });
       if (name === "runs" || name === "archive") refreshAll();
+      if (name === "analytics" && typeof window.loadV15Analytics === "function") window.loadV15Analytics();
     }
 
     function copyWebUrl() {
@@ -1811,6 +1833,7 @@
       document.getElementById("prof-modal-mode").value = isEdit ? (prof.defaultMode || "") : "";
       document.getElementById("prof-modal-desc").value = isEdit ? (prof.description || "") : "";
       document.getElementById("prof-modal-sysprompt").value = isEdit ? (prof.systemPrompt || "") : "";
+      document.getElementById("prof-modal-avoid").value = isEdit && Array.isArray(prof.avoidWhen) ? prof.avoidWhen.join("\n") : "";
       document.getElementById("prof-modal-default-chk").checked = isEdit ? (routing.defaultProfile === profileKey) : false;
 
       const primarySel = document.getElementById("prof-modal-primary");
@@ -1835,6 +1858,7 @@
       const primary = document.getElementById("prof-modal-primary").value;
       const description = document.getElementById("prof-modal-desc").value.trim();
       const systemPrompt = document.getElementById("prof-modal-sysprompt").value.trim();
+      const avoidWhen = document.getElementById("prof-modal-avoid").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
       const setAsDefault = document.getElementById("prof-modal-default-chk").checked;
 
       if (!key) {
@@ -1867,6 +1891,7 @@
             primary,
             description,
             systemPrompt,
+            avoidWhen,
             fallbacks: existingFallbacks,
             setAsDefault
           })
@@ -2143,6 +2168,7 @@
       if (st === "failed") return "失败";
       if (st === "running") return "执行中";
       if (st === "max_steps_reached") return "达到步数上限";
+      if (st === "loop_stopped") return "早停保护";
       return st || "-";
     }
 
@@ -2377,10 +2403,11 @@
       const profDisplay = profKey ? (profLabel && profLabel !== profKey ? `${profLabel} (${profKey})` : profKey) : "";
       return `
         <div class="run-detail">
+          ${typeof window.renderV15RunExtras === "function" ? window.renderV15RunExtras(detail) : ""}
           ${profDisplay ? `<div class="hint" style="margin-bottom:4px;"><strong>调度角色：</strong>${escapeHtml(profDisplay)}${detail.mode ? ` · <strong>权限模式：</strong>${escapeHtml(detail.mode)}` : ""}</div>` : ""}
           <div class="hint"><strong>完整任务：</strong>${escapeHtml(detail.task)}</div>
           ${files.length ? `<div class="hint" style="margin-top:4px;"><strong>涉及文件：</strong>${escapeHtml(files.join("，"))}</div>` : ""}
-          ${traceHtml ? `<div style="margin-top:8px;"><div class="hint" style="margin-bottom:4px;"><strong>工具调用轨迹：</strong></div>${traceHtml}</div>` : ""}
+          ${traceHtml ? `<div style="margin-top:8px;"><div class="hint" style="margin-bottom:4px;"><strong>工具调用轨迹：</strong>共 ${(detail.trace || []).length} 步</div><div class="trace-scroll">${traceHtml}</div></div>` : ""}
           ${detail.summary ? `<div style="margin-top:8px;"><div class="hint"><strong>最终摘要：</strong></div><div class="md-summary">${renderMarkdown(detail.summary)}</div></div>` : ""}
           ${detail.error ? `<div style="margin-top:8px;"><div class="hint" style="color:var(--danger);"><strong>错误信息：</strong></div><pre class="codebox">${escapeHtml(detail.error)}</pre></div>` : ""}
         </div>
@@ -2772,5 +2799,6 @@
 })();
 </script>
 
+<script src="/v15-panels.js"></script>
 </body>
 </html>
