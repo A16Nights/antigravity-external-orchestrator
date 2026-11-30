@@ -72,10 +72,13 @@ test("execRunCommand: 超时后强杀整棵进程树，无孤儿进程", async (
       setInterval(() => {}, 1000);
     `);
     const started = Date.now();
-    const res = await execRunCommand(cwd, { command: "node hang.cjs", timeout_ms: 3000 }, 3000);
+    // CI 上 powershell 冷启动可能超过 3 秒，超时给足余量，确保孙进程已经拉起
+    const res = await execRunCommand(cwd, { command: "node hang.cjs", timeout_ms: 12000 }, 12000);
     assert.equal(res.timedOut, true);
-    assert.ok(Date.now() - started < 15000);
-    const gcPid = Number(fs.readFileSync(path.join(cwd, "gc.pid"), "utf8"));
+    assert.ok(Date.now() - started < 30000);
+    const pidFile = path.join(cwd, "gc.pid");
+    assert.ok(fs.existsSync(pidFile), "超时前 hang.cjs 应已写出孙进程 pid");
+    const gcPid = Number(fs.readFileSync(pidFile, "utf8"));
     let alive = true;
     for (let i = 0; i < 30 && alive; i++) {
       alive = isAlive(gcPid);
