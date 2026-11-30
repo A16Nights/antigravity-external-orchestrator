@@ -121,6 +121,20 @@ Real-time inline MCP App progress cards, execution monitor, full tool-call trace
 - **Loop Early-Stop**: Repeated identical failing calls or consecutive all-error steps trigger one corrective nudge, then an early stop (`loop_stopped`); optional per-run token budget / wall-time limit. **No automatic model escalation by default** to avoid silent spending on premium models.
 - **Anti-Delegation Guidance**: Tool description, rules, and profile `avoidWhen` statically list tasks not worth delegating; likely over-delegation returns `overDelegatedHint`. The primary prompt is never rewritten dynamically, keeping cache intact.
 
+### 2.6 v1.6 Safety & Crash-Proofing (no new MCP tools, zero third-party dependencies)
+- **Atomic JSON Writes + Corruption Recovery**: Config, history, session cache, and snapshot manifests are written via temp file → fsync → rename; truncated or empty JSON is backed up as `.corrupt.<timestamp>.bak` and the plugin starts with defaults, never overwriting your providers and keys.
+- **Rollback Conflict Protection**: Snapshots record each file's post-run `sha256`; if a file was edited again afterwards, rollback returns HTTP `409` with the conflicting files, and the console asks for confirmation before forcing.
+- **Non-Git Scope Audit Fallback**: In `full` mode outside a Git repo, command side effects are audited with an mtime / size directory snapshot.
+- **Process-Tree Kill + Output Memory Cap**: On timeout the whole tree is killed (`taskkill /T /F` on Windows, process-group `SIGKILL` on POSIX); each stream keeps at most 256KB (head + rolling tail), so endless logs cannot exhaust memory.
+- **Secret Redaction**: Key files (`.pem` / `.key` / `id_rsa` ...) are refused, `.env` files show variable names only; tool output and verify logs are scrubbed of `sk-` / `ghp_` / `AKIA` / `Bearer` / private-key blocks before reaching the external model or the trace. `verifyCommand` is checked against the dangerous-command blocklist too.
+- **Resume Context Compaction**: On resume only the 6 most recent tool results stay intact; older large outputs collapse to a one-line placeholder. Within a run, compaction only kicks in above `worker.compactThresholdChars` (default 160k chars) to preserve provider prefix caching.
+- **Malformed Tool-Args Tolerance**: Markdown fences, trailing commas, and double-encoded JSON are repaired automatically; unrecoverable args return `INVALID_TOOL_ARGS` for self-correction instead of aborting the run.
+- **Oscillation Loop Detection**: Besides exact repeats, `A→B→A→B` ping-pong and repeated failing tweaks on the same file are stopped; verify logs use head + tail truncation so trailing assertions survive; reasoning-model detection now covers `o1/o3/o4`, `qwq`, `glm-z1`, plus explicit per-provider `isReasoningModel` / `reasoningModels`.
+- **Line-Based Over-Delegation Hint + Cache-Aware Pricing**: `overDelegatedHint` only fires for single-file edits of ≤ 15 changed lines; the ledger reads cached-token usage from OpenAI / DeepSeek / Anthropic, supports an optional cached-input price, and shows cache hit rate.
+- **Optional Project Config**: Drop a `.external-orchestrator.json` at the repo root to set `defaultVerifyCommand`, `readonlyPaths` (takes precedence over `allowedPaths`), and `preferredProfiles` (e.g. `{"coder": "deepseek:deepseek-chat"}`). Without it, behavior is identical to v1.5.
+- **Concurrent Write-Scope Locks**: Overlapping `edit` / `full` runs in the same workspace queue in arrival order; disjoint ones run in parallel; locks are always released, even on errors.
+- **Zero-Dependency Regression Tests**: `node --test` runs without `npm install`, including end-to-end cases against a local mock OpenAI server; GitHub Actions runs on Ubuntu + Windows.
+
 ### 3. Custom Routing Profiles + Fallback Chains + Circuit Breaker
 - **4 Built-in Profiles + Unlimited Custom Profiles**:
   - Built-in `default`, `coder`, `fast`, and `reasoner` profiles;

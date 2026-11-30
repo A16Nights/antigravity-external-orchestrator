@@ -358,7 +358,11 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "POST" && pathname === "/api/run/rollback") {
         const body = await readBody(req);
         const runId = String(body.runId || body.id || "").trim();
-        const result = rollbackRunSnapshot(store.dataDir, runId);
+        const result = rollbackRunSnapshot(store.dataDir, runId, { force: body.force === true });
+        if (result && result.ok === false && result.code === "ROLLBACK_CONFLICT") {
+          sendJson(res, 409, { ok: false, code: result.code, error: result.error, conflicts: result.conflicts, runId });
+          return;
+        }
         store.updateRun(runId, { rolledBackAt: result.rolledBackAt });
         sendJson(res, 200, { ok: true, result, state: buildStatePayload(), analytics: store.getAnalytics() });
         return;

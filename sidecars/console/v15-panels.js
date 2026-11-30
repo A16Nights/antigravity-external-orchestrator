@@ -1,4 +1,4 @@
-/* 苍蓝协奏台 v1.5 扩展面板：省流账本 & 渠道实战画像 + 单次派单原子回滚 + 续聊/写域/自检/过度外派渲染 */
+/* 苍蓝协奏台 v1.6 扩展面板：省流账本（含缓存命中计价）& 渠道实战画像 + 单次派单原子回滚（冲突二次确认）+ 续聊/写域/自检/过度外派渲染 */
 (function () {
   function esc(str) {
     return String(str ?? "")
@@ -125,16 +125,36 @@
     `;
   };
 
+  // 回滚接口需要拿到 409 冲突明细，不走会吞掉响应体的 api()
+  async function postRollback(runId, force) {
+    const headers = { "Content-Type": "application/json" };
+    try { if (typeof TOKEN !== "undefined" && TOKEN) headers["X-Codeium-Sidecar-Token"] = TOKEN; } catch {}
+    const r = await fetch("/api/run/rollback", { method: "POST", headers, body: JSON.stringify({ runId, force: Boolean(force) }) });
+    const data = await r.json().catch(() => ({}));
+    return { status: r.status, ok: r.ok, data };
+  }
+
   window.rollbackOrchestratorRun = async function rollbackOrchestratorRun(runId) {
     if (!runId) return;
     if (!confirm(`确定要一键回滚派单 ${runId} 的全部文件改动吗？\n\n• 原有文件将恢复为修改前内容\n• 本次新建的文件将被删除`)) {
       return;
     }
     try {
-      const res = await apiCall("/api/run/rollback", {
-        method: "POST",
-        body: JSON.stringify({ runId })
-      });
+      let resp = await postRollback(runId, false);
+      if (resp.status === 409 && Array.isArray(resp.data.conflicts)) {
+        const list = resp.data.conflicts
+          .slice(0, 20)
+          .map((c) => `• ${c.path}（${c.reason === "deleted" ? "已被删除" : c.reason === "recreated" ? "已被重新创建" : "已被后续修改"}）`)
+          .join("\n");
+        const more = resp.data.conflicts.length > 20 ? `\n…等共 ${resp.data.conflicts.length} 个文件` : "";
+        if (!confirm(`⚠ 以下文件在该次派单之后又被修改过：\n\n${list}${more}\n\n强制回滚会覆盖这些后发修改。\n点「确定」强制覆盖回滚，点「取消」保留当前文件。`)) {
+          showToast("已取消回滚，当前文件保持不变");
+          return;
+        }
+        resp = await postRollback(runId, true);
+      }
+      if (!resp.ok) throw new Error(resp.data.error || `HTTP ${resp.status}`);
+      const res = resp.data;
       if (res.state) setState(res.state);
       const cache = getDetailsCache();
       if (cache) {
@@ -144,7 +164,7 @@
       if (typeof window.renderAll === "function") window.renderAll();
       if (res.analytics) renderAnalyticsData(res.analytics);
       const r = res.result || {};
-      showToast(`回滚完成：恢复 ${(r.restored || []).length} 个文件，删除 ${(r.deleted || []).length} 个新建文件`);
+      showToast(`${r.forced ? "强制" : ""}回滚完成：恢复 ${(r.restored || []).length} 个文件，删除 ${(r.deleted || []).length} 个新建文件`);
     } catch (e) {
       showToast("回滚失败：" + e.message, true);
     }
@@ -173,7 +193,7 @@
         <div class="card" style="padding:10px 12px;margin:0;">
           <div class="hint" style="margin:0;">外部总消耗 Token</div>
           <div style="font-size:18px;font-weight:700;margin-top:4px;">${fmtNum(t.totalTokens)}</div>
-          <div class="hint" style="margin:2px 0 0;font-size:11px;">入 ${fmtNum(t.promptTokens)} / 出 ${fmtNum(t.completionTokens)}</div>
+          <div class="hint" style="margin:2px 0 0;font-size:11px;">入 ${fmtNum(t.promptTokens)} / 出 ${fmtNum(t.completionTokens)}${t.cachedTokensTotal ? ` · 缓存命中 ${t.cacheHitRate}%` : ""}</div>
         </div>
         <div class="card" style="padding:10px 12px;margin:0;">
           <div class="hint" style="margin:0;">估算主脑节省上下文</div>
@@ -201,7 +221,7 @@
             <td style="padding:7px 8px;text-align:right;">${c.successRate}%</td>
             <td style="padding:7px 8px;text-align:right;">${c.avgSteps}</td>
             <td style="padding:7px 8px;text-align:right;">${fmtMs(c.avgDurationMs)}</td>
-            <td style="padding:7px 8px;text-align:right;">${fmtNum(c.totalTokens)}</td>
+            <td style="padding:7px 8px;text-align:right;">${fmtNum(c.totalTokens)}${c.cachedTokens ? `<div class="hint" style="margin:0;font-size:10.5px;">缓存 ${c.cacheHitRate}%</div>` : ""}</td>
             <td style="padding:7px 8px;text-align:right;">${c.fallbackUsed}/${c.rolledBack}/${c.overDelegated}</td>
             <td style="padding:7px 8px;text-align:right;">${c.estimatedCost > 0 ? (c.currency === "USD" ? "$" : "¥") + c.estimatedCost.toFixed(4) : "-"}</td>
           </tr>
@@ -219,6 +239,7 @@
           </select>
           <input id="pr-in-${esc(p.id)}" type="number" step="0.01" min="0" value="${pr.inputPer1M || 0}" placeholder="输入/1M" style="width:96px;padding:4px 8px;" title="输入单价（每百万 Token）" />
           <input id="pr-out-${esc(p.id)}" type="number" step="0.01" min="0" value="${pr.outputPer1M || 0}" placeholder="输出/1M" style="width:96px;padding:4px 8px;" title="输出单价（每百万 Token）" />
+          <input id="pr-cached-${esc(p.id)}" type="number" step="0.01" min="0" value="${pr.cachedInputPer1M ?? ""}" placeholder="缓存命中/1M" style="width:110px;padding:4px 8px;" title="缓存命中输入单价（可选，留空则按输入单价计）" />
           <button type="button" class="btn sm" onclick="window.saveProviderPricing('${esc(p.id)}')">保存单价</button>
         </div>
       `;
@@ -251,7 +272,7 @@
       </div>
       <div class="card">
         <h3 style="margin:0 0 4px;font-size:14px;">渠道参考单价配置（每 1M Token）</h3>
-        <div class="hint" style="margin:0 0 8px;">填好各渠道的输入 / 输出单价后，上方会自动算出外部实际花费（可选，不填不影响调度）。</div>
+        <div class="hint" style="margin:0 0 8px;">填好各渠道的输入 / 输出单价后，上方会自动算出外部实际花费（可选，不填不影响调度）。缓存命中单价可留空，留空时按输入单价计算。</div>
         ${pricingRows || '<div class="hint">尚未配置模型渠道</div>'}
       </div>
     `;
@@ -272,9 +293,11 @@
       const currency = document.getElementById("pr-cur-" + id)?.value || "CNY";
       const inputPer1M = Number(document.getElementById("pr-in-" + id)?.value || 0);
       const outputPer1M = Number(document.getElementById("pr-out-" + id)?.value || 0);
+      const cachedRaw = document.getElementById("pr-cached-" + id)?.value;
+      const cachedInputPer1M = cachedRaw === undefined || cachedRaw === "" ? null : Number(cachedRaw);
       const res = await apiCall("/api/provider/pricing", {
         method: "POST",
-        body: JSON.stringify({ id, pricing: { currency, inputPer1M, outputPer1M } })
+        body: JSON.stringify({ id, pricing: { currency, inputPer1M, outputPer1M, cachedInputPer1M } })
       });
       if (res.state) setState(res.state);
       if (res.analytics) renderAnalyticsData(res.analytics);
