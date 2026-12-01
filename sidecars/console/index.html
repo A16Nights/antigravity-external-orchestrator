@@ -583,6 +583,47 @@
       font-size: 11.5px;
       color: var(--muted);
     }
+    .master-switch-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      padding: 11px 14px;
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+    .master-switch-bar.is-paused {
+      border-color: rgba(245, 185, 66, 0.55);
+      background: linear-gradient(90deg, rgba(245, 185, 66, 0.08), var(--panel) 55%);
+    }
+    .master-switch-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+      flex: 1;
+    }
+    .master-switch-title {
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .master-switch-desc {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .master-switch-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
   </style>
 </head>
 <body>
@@ -609,7 +650,26 @@
   </nav>
 
   <main>
-    <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;">
+    <div id="eo-master-switch-bar" class="card master-switch-bar">
+      <div class="master-switch-left">
+        <label class="switch" title="一键启用或休眠苍蓝协奏台（无需在插件市场启停或重启）">
+          <input type="checkbox" id="eo-master-switch" checked onchange="toggleMasterSwitch(this.checked)" />
+          <span class="slider"></span>
+        </label>
+        <div>
+          <div class="master-switch-title">
+            <span>苍蓝协奏台总开关（启用 / 休眠）</span>
+            <span id="eo-master-switch-badge" class="badge ok">● 运行中</span>
+          </div>
+          <div id="eo-master-switch-desc" class="master-switch-desc">运行中 · 允许主脑按角色路由自动派单给外部执行手。</div>
+        </div>
+      </div>
+      <div class="master-switch-right">
+        <span id="eo-master-rule-status" class="hint" style="margin:0;">静态规则：检查中...</span>
+      </div>
+    </div>
+
+    <div id="eo-top-reinforce-card" class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;">
       <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;user-select:none;">
         <input type="checkbox" id="eo-top-reinforce" onchange="toggleTopReinforce(this.checked)" style="width:auto;margin:0;accent-color:var(--accent);" />
         <span>开启每轮 PreInvocation 派单提醒强化（仅对外接模型生效，Antigravity内部模型自动跳过）</span>
@@ -1050,6 +1110,65 @@
       }
     }
 
+    async function toggleMasterSwitch(enabled) {
+      const next = Boolean(enabled);
+      const chk = document.getElementById("eo-master-switch");
+      if (chk) chk.disabled = true;
+      try {
+        const res = await api("/api/master-switch", {
+          method: "POST",
+          body: JSON.stringify({ enabled: next })
+        });
+        if (res && res.state) state = res.state;
+        renderAll();
+        toast(
+          next
+            ? "苍蓝协奏台已唤醒：外部执行手调度与静态规则已恢复"
+            : "苍蓝协奏台已休眠：Hook 提醒与 MCP 派单已拦截（静态规则将在新对话清空）"
+        );
+      } catch (e) {
+        toast("切换失败：" + e.message, true);
+        if (typeof refreshAll === "function") await refreshAll();
+      } finally {
+        if (chk) chk.disabled = false;
+      }
+    }
+
+    function renderMasterSwitch() {
+      const masterOn = state.config?.worker?.enabled !== false;
+      const bar = document.getElementById("eo-master-switch-bar");
+      const chk = document.getElementById("eo-master-switch");
+      const badge = document.getElementById("eo-master-switch-badge");
+      const desc = document.getElementById("eo-master-switch-desc");
+      const ruleEl = document.getElementById("eo-master-rule-status");
+      const reinforceCard = document.getElementById("eo-top-reinforce-card");
+
+      if (chk) chk.checked = masterOn;
+      if (bar) bar.classList.toggle("is-paused", !masterOn);
+      if (badge) {
+        badge.textContent = masterOn ? "● 运行中" : "⏸ 已休眠";
+        badge.className = "badge " + (masterOn ? "ok" : "warn");
+      }
+      if (desc) {
+        desc.textContent = masterOn
+          ? "运行中 · 允许主脑按角色路由自动派单给外部执行手；需要切回原生模式时可随时一键休眠。"
+          : "已休眠 · Hook 派单提醒与 MCP 外部执行已即刻停用（零外部调用/零扣费），在线试跑仍可手动调试。";
+      }
+      if (ruleEl) {
+        const mode = state.agentsRule?.mode;
+        if (mode === "standby") {
+          ruleEl.textContent = "AGENTS.md：已静默（新对话彻底清空）";
+        } else if (mode === "active") {
+          ruleEl.textContent = "AGENTS.md：已激活";
+        } else {
+          ruleEl.textContent = masterOn ? "AGENTS.md：已激活" : "AGENTS.md：已静默";
+        }
+      }
+      if (reinforceCard) {
+        reinforceCard.style.opacity = masterOn ? "1" : "0.62";
+      }
+    }
+
     async function toggleTopReinforce(enabled) {
       const topStatus = document.getElementById("eo-top-reinforce-status");
       try {
@@ -1060,7 +1179,12 @@
         if (res && res.state) state = res.state;
         const wkChk = document.getElementById("wk-per-turn-reinforce");
         if (wkChk) wkChk.checked = Boolean(enabled);
-        if (topStatus) topStatus.textContent = enabled ? "当前：已开启（外接模型）" : "当前：已关闭";
+        const masterOn = state.config?.worker?.enabled !== false;
+        if (topStatus) {
+          topStatus.textContent = !masterOn
+            ? "当前：总开关已休眠（自动跳过）"
+            : (enabled ? "当前：已开启（外接模型）" : "当前：已关闭");
+        }
         toast(enabled ? "已开启每轮派单提醒强化（仅外接模型生效）" : "已关闭每轮派单提醒强化");
       } catch (e) {
         toast("保存失败：" + e.message, true);
@@ -1097,10 +1221,17 @@
     function renderAll() {
       const providers = state.config.providers || [];
       const activeCount = providers.filter((p) => p.enabled && (p.hasApiKey || /127\.0\.0\.1|localhost/.test(p.baseUrl))).length;
+      const masterOn = state.config?.worker?.enabled !== false;
       const badge = document.getElementById("summary-badge");
-      badge.textContent = `${activeCount}/${providers.length} 渠道就绪`;
-      badge.className = "badge " + (activeCount > 0 ? "ok" : "warn");
+      if (masterOn) {
+        badge.textContent = `${activeCount}/${providers.length} 渠道就绪`;
+        badge.className = "badge " + (activeCount > 0 ? "ok" : "warn");
+      } else {
+        badge.textContent = `⏸ 已休眠 · ${activeCount}/${providers.length} 渠道待命`;
+        badge.className = "badge warn";
+      }
 
+      renderMasterSwitch();
       renderPresetButtons();
       renderProviders();
       renderRouting();
@@ -1704,8 +1835,13 @@
       const topChk = document.getElementById("eo-top-reinforce");
       const topStatus = document.getElementById("eo-top-reinforce-status");
       const rOn = wk.perTurnReinforce !== false;
+      const masterOn = wk.enabled !== false;
       if (topChk) topChk.checked = rOn;
-      if (topStatus) topStatus.textContent = rOn ? "当前：已开启（外接模型）" : "当前：已关闭";
+      if (topStatus) {
+        topStatus.textContent = !masterOn
+          ? "当前：总开关已休眠（自动跳过）"
+          : (rOn ? "当前：已开启（外接模型）" : "当前：已关闭");
+      }
     }
 
     function renderFallbackItems(profileKey, fallbacks) {

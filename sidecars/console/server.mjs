@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { OrchestratorStore, PROVIDER_PRESETS } from "../../lib/store.mjs";
+import { syncAgentsRuleFile, getAgentsRuleStatus } from "../../lib/rules-sync.mjs";
 import { fetchProviderModels, testProvider } from "../../lib/llm-client.mjs";
 import { generateOnce } from "../../lib/executor.mjs";
 import { getRunSnapshotInfo, rollbackRunSnapshot } from "../../lib/guard-snapshot.mjs";
@@ -19,6 +20,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = path.join(__dirname, "index.html");
 const V15_JS_PATH = path.join(__dirname, "v15-panels.js");
 const store = new OrchestratorStore();
+// 启动时按 config.worker.enabled 对齐静态 rules/AGENTS.md（开启且已激活时不改写磁盘）
+syncAgentsRuleFile(store.isMasterEnabled(), { dataDir: store.dataDir });
 
 const PORT = parseInt(
   process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.PORT || "18795",
@@ -117,8 +120,11 @@ function getActiveRunsPayload() {
 }
 
 function buildStatePayload() {
+  const config = store.getPublicConfig();
   return {
-    config: store.getPublicConfig(),
+    config,
+    masterEnabled: config.worker?.enabled !== false,
+    agentsRule: getAgentsRuleStatus(),
     presets: PROVIDER_PRESETS,
     breakerStates: store.getBreakerStates(),
     activeRuns: getActiveRunsPayload(),
@@ -258,7 +264,18 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "POST" && pathname === "/api/routing") {
         const body = await readBody(req);
         store.updateRoutingAndSettings(body);
+        if (body?.worker && body.worker.enabled !== undefined) {
+          syncAgentsRuleFile(Boolean(body.worker.enabled), { dataDir: store.dataDir });
+        }
         sendJson(res, 200, { ok: true, state: buildStatePayload() });
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/master-switch") {
+        const body = await readBody(req);
+        const nextEnabled = body.enabled !== undefined ? Boolean(body.enabled) : !store.isMasterEnabled();
+        store.setMasterEnabled(nextEnabled);
+        const ruleSync = syncAgentsRuleFile(nextEnabled, { dataDir: store.dataDir });
+        sendJson(res, 200, { ok: true, enabled: nextEnabled, ruleSync, state: buildStatePayload() });
         return;
       }
       if (req.method === "POST" && pathname === "/api/routing/profile") {
@@ -409,7 +426,8 @@ const server = http.createServer(async (req, res) => {
           provider: body.provider,
           model: body.model,
           temperature: body.temperature !== undefined && body.temperature !== "" ? Number(body.temperature) : undefined,
-          maxTokens: body.maxTokens !== undefined && body.maxTokens !== "" ? Number(body.maxTokens) : undefined
+          maxTokens: body.maxTokens !== undefined && body.maxTokens !== "" ? Number(body.maxTokens) : undefined,
+          ignoreMasterSwitch: true
         });
         sendJson(res, 200, { result, state: buildStatePayload() });
         return;
