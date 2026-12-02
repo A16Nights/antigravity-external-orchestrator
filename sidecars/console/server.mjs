@@ -355,6 +355,13 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, { run: { ...run, snapshot } });
         return;
       }
+      if (req.method === "POST" && pathname === "/api/run/abort") {
+        const body = await readBody(req);
+        const runId = String(body.runId || body.id || "").trim();
+        const result = store.abortRun(runId, { reason: body.reason });
+        sendJson(res, 200, { ok: true, ...result, state: buildStatePayload() });
+        return;
+      }
       if (req.method === "POST" && pathname === "/api/run/rollback") {
         const body = await readBody(req);
         const runId = String(body.runId || body.id || "").trim();

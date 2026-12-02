@@ -2083,7 +2083,10 @@
                 ${renderProfileBadgeHtml(r)}
                 <span style="font-size:12px;color:var(--muted);">${escapeHtml(r.providerId || "-")} : ${escapeHtml(r.model || "-")}</span>
               </div>
-              <span style="font-size:12px;font-weight:600;color:var(--accent,#7c9cff);">已耗时 ${formatLiveDuration(r.startedAt, r.durationMs)}</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                <span style="font-size:12px;font-weight:600;color:var(--accent,#7c9cff);">已耗时 ${formatLiveDuration(r.startedAt, r.durationMs)}</span>
+                <button type="button" class="danger btn-abort-run" onclick="abortActiveRun('${escapeHtml(r.runId)}', this)" title="强制标记为已中断并清理运行中状态" style="padding:3px 9px;font-size:11px;line-height:1.3;border-radius:6px;border:1px solid rgba(255,107,107,0.5);background:rgba(255,107,107,0.14);color:#ff8787;cursor:pointer;">强制回收</button>
+              </div>
             </div>
             <div class="run-title" style="margin-bottom:4px;">${escapeHtml(r.taskPreview || "(正在执行外部任务)")}</div>
             <div class="run-meta">
@@ -2097,6 +2100,34 @@
           </div>
         `;
       }).join("");
+    }
+
+    async function abortActiveRun(runId, btnEl) {
+      if (!runId) return;
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = "回收中...";
+      }
+      try {
+        const res = await api("/api/run/abort", {
+          method: "POST",
+          body: JSON.stringify({ runId })
+        });
+        if (res && res.state) {
+          state = res.state;
+          renderAll();
+          renderActiveRuns();
+        } else {
+          await refreshAll();
+        }
+        toast("已强制回收该运行中任务的状态");
+      } catch (e) {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = "强制回收";
+        }
+        toast("回收失败：" + (e?.message || e), true);
+      }
     }
 
     function applyActiveRunsUpdate(nextList, forceFinished) {
