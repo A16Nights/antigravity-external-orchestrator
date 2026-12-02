@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { writeJsonAtomic, readJsonSafe } from "../lib/fs-atomic.mjs";
 import { redactSecrets, isSensitiveFilePath, redactEnvContent } from "../lib/redact.mjs";
 import { OrchestratorStore } from "../lib/store.mjs";
 import { mkTmp, rmTmp } from "./helpers.mjs";
 
-const fsAtomicUrl = pathToFileURL(path.resolve(import.meta.dirname, "../lib/fs-atomic.mjs")).href;
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const fsAtomicUrl = pathToFileURL(path.resolve(__dirname, "../lib/fs-atomic.mjs")).href;
 
 function runWriter(file, workerId, times) {
   const code = `

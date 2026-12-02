@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import readline from "node:readline";
 import { OrchestratorStore } from "./lib/store.mjs";
 import { testProvider } from "./lib/llm-client.mjs";
@@ -15,6 +18,16 @@ import {
   buildSidebarResourceReadResult
 } from "./lib/sidebar-nav.mjs";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+function readPluginVersion() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "plugin.json"), "utf8"));
+    return String(raw?.version || "1.6.3");
+  } catch {
+    return "1.6.3";
+  }
+}
+const PLUGIN_VERSION = readPluginVersion();
 const store = new OrchestratorStore();
 
 const TOOLS = [
@@ -186,7 +199,7 @@ async function handleLine(line) {
         sendResponse(id, {
           protocolVersion: params?.protocolVersion || "2024-11-05",
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: "external-orchestrator", version: "1.6.1" }
+          serverInfo: { name: "external-orchestrator", version: PLUGIN_VERSION }
         });
         break;
       case "ping":

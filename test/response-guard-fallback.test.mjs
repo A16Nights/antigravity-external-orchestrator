@@ -15,6 +15,9 @@ import {
 } from "../lib/response-guard.mjs";
 import { OrchestratorStore } from "../lib/store.mjs";
 import { resolveCandidates, generateOnce } from "../lib/executor.mjs";
+import { toAnthropicMessages } from "../lib/llm-client.mjs";
+import { runWorkerTool } from "../lib/worker-tools.mjs";
+import { redactEnvContent } from "../lib/redact.mjs";
 
 const makeTempDir = (prefix = "eo-test-") => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const removeTempDir = (dir) => {
@@ -201,6 +204,8 @@ test("callWithFallback: silently switches to fallback on empty or overly conserv
     assert.equal(out.model, "good-model");
     assert.equal(out.fallbackUsed, true);
     assert.equal(out.text, "备用渠道已完成完整分析并给出结论。");
+    // 主渠道软异常消耗也应累计进总 usage
+    assert.equal(out.usage.totalTokens, 10 + 22 + 28);
 
     const anomalyAttempts = out.attempts.filter((a) => a.status === "anomaly_fallback");
     assert.equal(anomalyAttempts.length, 2);
@@ -274,8 +279,128 @@ test("console server: blocks Origin: null and non-JSON CSRF writes, and returns 
       body: JSON.stringify({ pad: "A".repeat(2 * 1024 * 1024 + 4096) })
     });
     assert.equal(oversized.status, 413);
+
+    // SSE 去重：无运行中任务变更时 2.2 秒内只应收到 1 次 active_runs
+    const ac = new AbortController();
+    const sseRes = await fetch(`${base}/api/active-runs/stream`, { signal: ac.signal });
+    assert.equal(sseRes.status, 200);
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    let sseText = "";
+    const deadline = Date.now() + 2200;
+    const readLoop = (async () => {
+      try {
+        while (Date.now() < deadline) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseText += decoder.decode(value, { stream: true });
+        }
+      } catch {}
+    })();
+    await new Promise((r) => setTimeout(r, 2300));
+    ac.abort();
+    await readLoop;
+    const eventCount = (sseText.match(/event: active_runs/g) || []).length;
+    assert.equal(eventCount, 1, `expected 1 SSE active_runs event when idle, got ${eventCount}`);
   } finally {
     child.kill();
     removeTempDir(dir);
+  }
+});
+
+test("store round-trip: preserves avoidWhen, worker.compactThresholdChars, worker.allowSensitiveFiles and validates provider.id", () => {
+  const dir = makeTempDir("eo-roundtrip-");
+  try {
+    const store = new OrchestratorStore(dir);
+    const raw = store.readRawConfig();
+    raw.worker.compactThresholdChars = 88888;
+    raw.worker.allowSensitiveFiles = true;
+    raw.routing.profiles.default.avoidWhen = ["自定义避免规则A"];
+    store.saveRawConfig(raw);
+
+    // 触发一次局部配置更新，验证不会抹掉隐藏字段与 avoidWhen
+    store.updateRoutingAndSettings({ worker: { perTurnReinforce: false } });
+    const after = store.readRawConfig();
+    assert.equal(after.worker.compactThresholdChars, 88888);
+    assert.equal(after.worker.allowSensitiveFiles, true);
+    assert.deepEqual(after.routing.profiles.default.avoidWhen, ["自定义避免规则A"]);
+
+    // 非法自定义 provider.id 必须拦截
+    assert.throws(
+      () => store.upsertProvider({ id: "bad'id", name: "Bad", protocol: "openai", baseUrl: "http://127.0.0.1:9999/v1" }),
+      /渠道 ID/
+    );
+  } finally {
+    removeTempDir(dir);
+  }
+});
+
+test("llm-client & redact: merges adjacent Anthropic user messages, accumulates anomaly_fallback usage, and redacts multiline .env", async () => {
+  const conv = toAnthropicMessages([
+    { role: "user", content: "hi" },
+    { role: "assistant", content: "", tool_calls: [{ id: "t1", function: { name: "read_file", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "t1", content: "file content" },
+    { role: "user", content: "[系统防死循环提醒] 换个策略" }
+  ]);
+  for (let i = 1; i < conv.messages.length; i++) {
+    assert.notEqual(conv.messages[i].role, conv.messages[i - 1].role, "Anthropic messages must strictly alternate roles");
+  }
+  const lastUser = conv.messages[conv.messages.length - 1];
+  assert.equal(lastUser.role, "user");
+  assert.equal(lastUser.content.length, 2);
+
+  // 中文工程阻塞不应被误判为过度保守拒答
+  assert.equal(
+    classifyResponseAnomaly({ content: "很抱歉，我无法完成此操作，因为缺少 package.json。", toolCalls: [] }).anomalous,
+    false
+  );
+
+  // 多行 .env 值完整脱敏
+  const redactedEnv = redactEnvContent('API_KEY="line1_secret\nline2_secret\nline3_secret"\nNORMAL=ok');
+  assert.equal(redactedEnv.includes("line1_secret"), false);
+  assert.equal(redactedEnv.includes("line2_secret"), false);
+  assert.equal(redactedEnv.includes("line3_secret"), false);
+  assert.equal(redactedEnv.includes("API_KEY=[REDACTED]"), true);
+});
+
+test("worker-tools: blocks symlink escape in search_files and redacts symlink to .env in read_file", async () => {
+  const cwd = makeTempDir("eo-symlink-cwd-");
+  const outside = makeTempDir("eo-symlink-out-");
+  try {
+    fs.writeFileSync(path.join(cwd, ".env"), "SECRET_TOKEN=super_secret_env_val\n", "utf8");
+    fs.writeFileSync(path.join(outside, "outside.txt"), "OUTSIDE_LEAK_MARKER\n", "utf8");
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(path.join(cwd, ".env"), path.join(cwd, "readme.txt"));
+      fs.symlinkSync(path.join(outside, "outside.txt"), path.join(cwd, "escape.txt"));
+      symlinkCreated = true;
+    } catch {
+      // Windows 无开发者模式/管理员权限时可能返回 EPERM，跳过软链创建断言
+    }
+    if (symlinkCreated) {
+      const readRes = await runWorkerTool({
+        name: "read_file",
+        args: { path: "readme.txt" },
+        cwd,
+        mode: "readonly",
+        workerConfig: { allowOutsideWorkspace: false, allowSensitiveFiles: false },
+        tracker: { createdFiles: [], modifiedFiles: [], blockedWrites: [], fileFingerprints: {} }
+      });
+      assert.equal(readRes.redacted, true);
+      assert.equal(String(readRes.content).includes("super_secret_env_val"), false);
+
+      const searchRes = await runWorkerTool({
+        name: "search_files",
+        args: { query: "OUTSIDE_LEAK_MARKER", path: "." },
+        cwd,
+        mode: "readonly",
+        workerConfig: { allowOutsideWorkspace: false, allowSensitiveFiles: false },
+        tracker: { createdFiles: [], modifiedFiles: [], blockedWrites: [], fileFingerprints: {} }
+      });
+      assert.equal(searchRes.count, 0);
+    }
+  } finally {
+    removeTempDir(cwd);
+    removeTempDir(outside);
   }
 });

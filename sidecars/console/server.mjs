@@ -246,7 +246,11 @@ const server = http.createServer(async (req, res) => {
         if (body.headers && typeof body.headers === "object" && !Array.isArray(body.headers)) {
           headers = body.headers;
         } else if (typeof body.headers === "string" && body.headers.trim()) {
-          headers = JSON.parse(body.headers.trim());
+          const parsedHeaders = JSON.parse(body.headers.trim());
+          if (!parsedHeaders || typeof parsedHeaders !== "object" || Array.isArray(parsedHeaders)) {
+            throw new Error("headers 必须是 JSON 对象");
+          }
+          headers = parsedHeaders;
         }
         const probeTarget = {
           id: body.id || "probe",
@@ -323,9 +327,10 @@ const server = http.createServer(async (req, res) => {
               if (!nextIds.has(oldId)) { finishedAny = true; break; }
             }
             lastIds = nextIds;
-            const payload = JSON.stringify({ activeRuns: list, finishedAny, serverTime: Date.now() });
-            if (force || payload !== lastJson || finishedAny) {
-              lastJson = payload;
+            const dedupKey = JSON.stringify({ activeRuns: list, finishedAny });
+            if (force || dedupKey !== lastJson || finishedAny) {
+              lastJson = dedupKey;
+              const payload = JSON.stringify({ activeRuns: list, finishedAny, serverTime: Date.now() });
               res.write(`event: active_runs\ndata: ${payload}\n\n`);
             }
           } catch {}
@@ -472,6 +477,9 @@ server.listen(PORT, "127.0.0.1", () => {
 });
 
 function shutdown() {
+  for (const closeSse of activeSseClosers.slice()) {
+    try { closeSse(); } catch {}
+  }
   server.close(() => process.exit(0));
 }
 

@@ -19,8 +19,18 @@ export function sleep(ms) {
 export function isAlive(pid) {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (err) {
     return err.code === "EPERM";
   }
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const rp = stat.lastIndexOf(")");
+      if (rp > 0) {
+        const state = stat.slice(rp + 2, rp + 3);
+        if (state === "Z" || state === "X") return false;
+      }
+    } catch {}
+  }
+  return true;
 }
