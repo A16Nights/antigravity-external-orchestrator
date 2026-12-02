@@ -38,7 +38,8 @@ function sendJson(res, status, data) {
 
 function isAllowedLocalOrigin(req) {
   const origin = String(req.headers?.origin || "").trim();
-  if (!origin || origin === "null") return true;
+  if (!origin) return true;
+  if (origin === "null") return false;
   try {
     const u = new URL(origin);
     const h = u.hostname.toLowerCase();
@@ -66,7 +67,8 @@ function readBody(req, maxBytes = 2 * 1024 * 1024) {
       total += buf.length;
       if (total > maxBytes) {
         settled = true;
-        req.destroy();
+        chunks.length = 0;
+        req.resume();
         const err = new Error("Body too large");
         err.statusCode = 413;
         reject(err);
@@ -96,7 +98,15 @@ function readBody(req, maxBytes = 2 * 1024 * 1024) {
 
 function checkAuth(req, url) {
   if (!isAllowedLocalOrigin(req)) return false;
-  if (!TOKEN) return true;
+  if (!TOKEN) {
+    const method = String(req.method || "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+      const ct = String(req.headers["content-type"] || "").toLowerCase();
+      const xrw = String(req.headers["x-requested-with"] || "").trim();
+      if (!ct.includes("application/json") && !xrw) return false;
+    }
+    return true;
+  }
   const hdr = req.headers["x-codeium-sidecar-token"] || req.headers["x-sidecar-token"];
   const q = url.searchParams.get("token");
   return safeTokenEqual(hdr, TOKEN) || safeTokenEqual(q, TOKEN);
@@ -435,7 +445,11 @@ const server = http.createServer(async (req, res) => {
       }
       sendJson(res, 404, { error: "API route not found" });
     } catch (err) {
-      sendJson(res, 400, { error: err?.message || String(err) });
+      const status = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+      if (status === 413) {
+        res.setHeader("Connection", "close");
+      }
+      sendJson(res, status, { error: err?.message || String(err) });
     }
     return;
   }
