@@ -1,7 +1,7 @@
 {
   "name": "external-orchestrator",
   "displayName": "苍蓝协奏台——外部模型调度与省流",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "description": "苍蓝协奏台——外部模型调度与省流（External Orchestrator）：多渠道外部模型协同调度插件：由主脑负责规划与验收，自动委派 DeepSeek / OpenAI / Anthropic / 本地网关等高性价比模型执行多步文件读写、终端命令与文本生成；支持轻量会话续聊（resumeRunId）、写域白名单锁定（allowedPaths）、单次派单原子快照一键回滚、执行后自检门禁（verifyCommand）、死循环早停保护、Fallback 容灾链、断路器、实时进度监控与省流账本/渠道实战画像。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
