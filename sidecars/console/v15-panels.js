@@ -64,7 +64,9 @@
       );
     }
     if (detail.status === "loop_stopped") {
-      badges.push(`<span class="badge err">死循环/预算早停</span>`);
+      badges.push(`<span class="badge err">死循环早停</span>`);
+    } else if (detail.status === "budget_stopped") {
+      badges.push(`<span class="badge err">预算/耗时早停</span>`);
     }
     if (detail.overDelegatedHint) {
       badges.push(`<span class="badge neutral" title="${esc(detail.overDelegatedHint)}">可直出（可能过度外派）</span>`);
@@ -209,7 +211,7 @@
         <div class="card" style="padding:10px 12px;margin:0;">
           <div class="hint" style="margin:0;">质量与防护统计</div>
           <div style="font-size:18px;font-weight:700;margin-top:4px;">${t.completedRuns}/${t.totalRuns}</div>
-          <div class="hint" style="margin:2px 0 0;font-size:11px;">早停 ${t.loopStoppedRuns} · 回滚 ${t.rolledBackRuns} · 拦写 ${t.blockedWritesTotal}</div>
+          <div class="hint" style="margin:2px 0 0;font-size:11px;">早停 ${(t.loopStoppedRuns || 0) + (t.budgetStoppedRuns || 0)} · 回滚 ${t.rolledBackRuns} · 拦写 ${t.blockedWritesTotal}</div>
         </div>
       </div>
     `;

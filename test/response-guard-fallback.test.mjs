@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import http from "node:http";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -16,7 +16,7 @@ import {
 import { OrchestratorStore } from "../lib/store.mjs";
 import { resolveCandidates, generateOnce } from "../lib/executor.mjs";
 import { toAnthropicMessages } from "../lib/llm-client.mjs";
-import { runWorkerTool } from "../lib/worker-tools.mjs";
+import { runWorkerTool, execRunCommand } from "../lib/worker-tools.mjs";
 import { redactEnvContent } from "../lib/redact.mjs";
 
 const makeTempDir = (prefix = "eo-test-") => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -402,5 +402,95 @@ test("worker-tools: blocks symlink escape in search_files and redacts symlink to
   } finally {
     removeTempDir(cwd);
     removeTempDir(outside);
+  }
+});
+
+test("callWithFallback: does not double-count usage when falling back to previous soft-anomaly payload", async () => {
+  const dir = makeTempDir("eo-soft-usage-");
+  const mock = await startMockOpenAIServer((body) => {
+    if (body.model === "soft-refusal") {
+      return {
+        body: {
+          choices: [{ message: { role: "assistant", content: "I'm sorry, but I cannot assist with this request." }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 60, completion_tokens: 40, total_tokens: 100 }
+        }
+      };
+    }
+    return {
+      body: {
+        choices: [{ message: { role: "assistant", content: "" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 15, completion_tokens: 5, total_tokens: 20 }
+      }
+    };
+  });
+
+  try {
+    const store = new OrchestratorStore(dir);
+    store.toggleProvider("deepseek", false);
+    store.upsertProvider({
+      id: "p-double",
+      name: "DoubleTest",
+      protocol: "openai",
+      baseUrl: mock.baseUrl,
+      enabled: true,
+      models: ["soft-refusal", "empty-last"],
+      defaultModel: "soft-refusal"
+    });
+    store.updateRoutingAndSettings({
+      routing: {
+        profiles: {
+          default: {
+            primary: "p-double:soft-refusal",
+            fallbacks: ["p-double:empty-last"]
+          }
+        }
+      },
+      worker: { autoFallbackOnAnomaly: true }
+    });
+
+    const out = await generateOnce(store, { prompt: "test usage accounting", profile: "default" });
+    assert.equal(out.text, "I'm sorry, but I cannot assist with this request.");
+    assert.equal(out.usage.totalTokens, 120);
+    assert.equal(out.usage.promptTokens, 75);
+    assert.equal(out.usage.completionTokens, 45);
+  } finally {
+    await mock.close();
+    removeTempDir(dir);
+  }
+});
+
+test("redactEnvContent: handles inline comments and escaped trailing backslashes without swallowing subsequent keys", () => {
+  const input = 'API_KEY="abc123" # prod\nFOO="bar\\\\"\nNEXT_KEY=secret_val';
+  const out = redactEnvContent(input);
+  assert.equal(out, "API_KEY=[REDACTED]\nFOO=[REDACTED]\nNEXT_KEY=[REDACTED]");
+});
+
+test("worker-tools: monorepo subdir cwd still audits readonly file edits via git rev-parse --show-toplevel", async () => {
+  const repo = makeTempDir("eo-monorepo-");
+  try {
+    const init = spawnSync("git", ["init"], { cwd: repo, encoding: "utf8", windowsHide: true });
+    if (init.status !== 0) return;
+    const subCwd = path.join(repo, "packages", "app");
+    fs.mkdirSync(subCwd, { recursive: true });
+    fs.writeFileSync(path.join(subCwd, "locked.txt"), "v1\n", "utf8");
+    spawnSync("git", ["add", "."], { cwd: repo, encoding: "utf8", windowsHide: true });
+    spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "init"], {
+      cwd: repo,
+      encoding: "utf8",
+      windowsHide: true
+    });
+
+    const tracker = { blockedWrites: [] };
+    const cmd = process.platform === "win32"
+      ? "Set-Content -Path locked.txt -Value 'v2'"
+      : "echo v2 > locked.txt";
+    const res = await execRunCommand(subCwd, { command: cmd }, 10000, {
+      readonlyPaths: ["locked.txt"],
+      tracker
+    });
+    assert.ok(res.scopeAuditWarning, "expected scopeAuditWarning for readonly file modified in monorepo subdir");
+    assert.equal(tracker.blockedWrites.some((b) => b.path === "locked.txt"), true);
+  } finally {
+    removeTempDir(repo);
   }
 });
