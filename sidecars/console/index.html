@@ -1121,11 +1121,19 @@
         });
         if (res && res.state) state = res.state;
         renderAll();
-        toast(
-          next
-            ? "苍蓝协奏台已唤醒：外部执行手调度与静态规则已恢复"
-            : "苍蓝协奏台已休眠：Hook 提醒与 MCP 派单已拦截（静态规则将在新对话清空）"
-        );
+        if (res && res.ruleSync && res.ruleSync.ok === false) {
+          const reason = res.ruleSync.error ? `（${res.ruleSync.error}）` : "";
+          toast(
+            `总开关已切换，但 AGENTS.md 同步失败${reason}（运行时 Hook 与 MCP 拦截仍生效）`,
+            true
+          );
+        } else {
+          toast(
+            next
+              ? "苍蓝协奏台已唤醒：外部执行手调度与静态规则已恢复"
+              : "苍蓝协奏台已休眠：Hook 提醒与 MCP 派单已拦截（静态规则将在新对话清空）"
+          );
+        }
       } catch (e) {
         toast("切换失败：" + e.message, true);
         if (typeof refreshAll === "function") await refreshAll();
@@ -1160,6 +1168,10 @@
           ruleEl.textContent = "AGENTS.md：已静默（新对话彻底清空）";
         } else if (mode === "active") {
           ruleEl.textContent = "AGENTS.md：已激活";
+        } else if (mode === "error") {
+          ruleEl.textContent = "AGENTS.md：同步失败";
+        } else if (mode === "missing") {
+          ruleEl.textContent = "AGENTS.md：文件缺失";
         } else {
           ruleEl.textContent = masterOn ? "AGENTS.md：已激活" : "AGENTS.md：已静默";
         }

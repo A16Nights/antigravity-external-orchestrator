@@ -157,9 +157,9 @@ async function dispatchTool(name, args = {}) {
       };
     }
     case "worker_execute":
-      return await executeWorkerTask(store, args);
+      return await executeWorkerTask(store, { ...args, ignoreMasterSwitch: false });
     case "worker_generate":
-      return await generateOnce(store, args);
+      return await generateOnce(store, { ...args, ignoreMasterSwitch: false });
     case "worker_test_provider":
       return await testProvider(store, args.provider, args.model);
     case "worker_history":

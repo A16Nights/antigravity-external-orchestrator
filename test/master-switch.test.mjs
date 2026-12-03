@@ -277,3 +277,89 @@ test("MCP Server: 休眠态下 worker_list_models 标明 paused，派单工具�
     rmTmp(work);
   }
 });
+
+test("MCP Server: 休眠态下传入 ignoreMasterSwitch: true 依然被强制拦截（零外部请求）", async () => {
+  const dir = mkTmp();
+  const work = mkTmp();
+  let hitCount = 0;
+  const mockServer = http.createServer((req, res) => {
+    hitCount += 1;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({
+      id: "chatcmpl-bypass",
+      choices: [{ index: 0, message: { role: "assistant", content: "should-not-run" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
+    }));
+  });
+  await new Promise((r) => mockServer.listen(0, "127.0.0.1", r));
+  const port = mockServer.address().port;
+
+  try {
+    const store = new OrchestratorStore(dir);
+    store.upsertProvider({
+      id: "mock",
+      name: "Mock",
+      protocol: "openai",
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-test",
+      enabled: true,
+      models: ["m1"],
+      defaultModel: "m1"
+    });
+    store.updateRoutingAndSettings({
+      routing: { defaultProfile: "default", profiles: { default: { primary: "mock:m1", fallbacks: [] } } },
+      worker: { enabled: false }
+    });
+
+    const [execResp, genResp] = await callMcpRequests(dir, [
+      { id: 10, method: "tools/call", params: { name: "worker_execute", arguments: { task: "尝试绕过", cwd: work, ignoreMasterSwitch: true } } },
+      { id: 11, method: "tools/call", params: { name: "worker_generate", arguments: { prompt: "尝试绕过", ignoreMasterSwitch: true } } }
+    ]);
+
+    assert.equal(execResp.result.isError, false);
+    assert.equal(execResp.result.structuredContent.paused, true);
+    assert.equal(execResp.result.structuredContent.code, ORCHESTRATOR_PAUSED_CODE);
+
+    assert.equal(genResp.result.isError, false);
+    assert.equal(genResp.result.structuredContent.paused, true);
+    assert.equal(genResp.result.structuredContent.code, ORCHESTRATOR_PAUSED_CODE);
+    assert.equal(hitCount, 0);
+  } finally {
+    mockServer.close();
+    rmTmp(dir);
+    rmTmp(work);
+  }
+});
+
+test("rules-sync: 仓库 rules/AGENTS.md 与 DEFAULT_ACTIVE_AGENTS_MD 保持一致且支持环境变量覆盖路径", () => {
+  const repoRulesPath = path.join(REPO_ROOT, "rules", "AGENTS.md");
+  const raw = fs.readFileSync(repoRulesPath, "utf8").replace(/\r\n/g, "\n");
+  if (!raw.trim().startsWith(STANDBY_MARKER)) {
+    assert.equal(raw, DEFAULT_ACTIVE_AGENTS_MD.replace(/\r\n/g, "\n"));
+  }
+
+  const dir = mkTmp();
+  const prevEnv = process.env.EXTERNAL_ORCHESTRATOR_RULES_PATH;
+  try {
+    const customRules = path.join(dir, "custom-rules", "AGENTS.md");
+    fs.mkdirSync(path.dirname(customRules), { recursive: true });
+    fs.writeFileSync(customRules, "# custom\n", "utf8");
+    process.env.EXTERNAL_ORCHESTRATOR_RULES_PATH = customRules;
+
+    const st = getAgentsRuleStatus();
+    assert.equal(st.path, customRules);
+    assert.equal(st.mode, "active");
+
+    const r = syncAgentsRuleFile(false, { dataDir: dir });
+    assert.equal(r.ok, true);
+    assert.equal(r.path, customRules);
+    assert.equal(getAgentsRuleStatus().mode, "standby");
+  } finally {
+    if (prevEnv === undefined) {
+      delete process.env.EXTERNAL_ORCHESTRATOR_RULES_PATH;
+    } else {
+      process.env.EXTERNAL_ORCHESTRATOR_RULES_PATH = prevEnv;
+    }
+    rmTmp(dir);
+  }
+});
