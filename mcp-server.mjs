@@ -141,8 +141,16 @@ async function dispatchTool(name, args = {}) {
   switch (name) {
     case "worker_list_models": {
       const cfg = store.getPublicConfig();
+      const masterEnabled = cfg.worker?.enabled !== false;
       return {
         ...cfg,
+        masterEnabled,
+        status: masterEnabled ? "active" : "paused",
+        ...(masterEnabled
+          ? {}
+          : {
+              notice: "苍蓝协奏台总开关当前已关闭（休眠模式），外部执行手派单已暂停，请由主脑直接完成当前任务。"
+            }),
         breakerStates: store.getBreakerStates(),
         configPath: store.configPath,
         sidecarLink: "[苍蓝协奏台](sidecar://external-orchestrator/console/)"

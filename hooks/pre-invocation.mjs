@@ -57,6 +57,10 @@ async function main() {
 
     const store = new OrchestratorStore();
     const cfg = store.getPublicConfig();
+    if (cfg.worker?.enabled === false) {
+      process.stdout.write("{}\n");
+      return;
+    }
     if (cfg.worker?.perTurnReinforce === false) {
       process.stdout.write("{}\n");
       return;
