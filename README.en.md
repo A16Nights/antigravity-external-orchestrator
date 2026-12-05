@@ -28,6 +28,15 @@
 
 A zero-dependency multi-provider external model orchestrator for **Google Antigravity**. Built strictly on official Antigravity extension primitives (**MCP Server + Sidecar Web UI + MCP App inline progress cards + Skill + Rule + Lifecycle Hook**) without touching `app.asar`.
 
+> [!IMPORTANT]
+> **Note on Antigravity's Built-in 3-Minute (`180s`) MCP Tool Timeout**:
+> Google Antigravity's host `language_server` (on Windows: `resources/bin/language_server.exe`) enforces a hardcoded **3-minute (`3m0s` / `180s`) timeout** per MCP tool call (failing with `MCP tool call to server ... timed out after 3m0s`).
+>
+> - **Impact**: Multi-file refactors, large code generations, or `worker_execute` runs paired with `verifyCommand` auto-fix rounds can easily exceed 3 minutes. Once the official timer expires, Antigravity aborts the MCP call with a timeout error—even while the external worker is still running in the background (which can also collide with immediate retries).
+> - **How to avoid it**:
+>   - **Without modifying Antigravity**: Break large tasks into smaller chunks that finish within 2–3 minutes, keep `maxSteps` moderate, and chain follow-ups with `resumeRunId`.
+>   - **Raise the host timeout**: To let long multi-step worker runs finish cleanly, you need to raise the hardcoded `180s` limit inside `language_server` (e.g., to `600s` / 10 minutes). After closing Antigravity and **backing up the original binary**, locate the unique xref to `"MCP tool call to server %q timed out after %s"` and patch the two adjacent 64-bit nanosecond immediates (`180_000_000_000` ns, used for `context.WithTimeout` and error formatting) in place (16 bytes total, same file size). Note that Antigravity updates overwrite `language_server`, so the adjustment must be re-applied after updates.
+
 <table>
 <tr>
 <td width="50%" valign="top">

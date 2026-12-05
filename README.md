@@ -28,6 +28,15 @@
 
 面向 **Google Antigravity** 的零依赖多渠道外部模型协同调度插件。完全基于 Antigravity 官方标准的 **MCP Server + Sidecar Web UI + MCP App 内联进度卡片 + Skill + Rule + Lifecycle Hook** 架构构建，不动 `app.asar`，客户端版本升级无忧。
 
+> [!IMPORTANT]
+> **关于 Antigravity 官方 3 分钟（`180s`）MCP 超时计时器的注意事项**：
+> Google Antigravity 宿主 `language_server`（Windows 下位于 `resources/bin/language_server.exe`）对单次 MCP 工具调用内置了硬编码的 **3 分钟（`3m0s` / `180s`）超时限制**（超时会直接报错 `MCP tool call to server ... timed out after 3m0s`）。
+>
+> - **可能遇到的问题**：当通过 `worker_execute` 委派多文件重构、大段代码编写、或附带 `verifyCommand` 自动跑测试与自修等较长链路的任务时，单次执行总耗时很容易超过 3 分钟；一旦撞上官方计时器，Antigravity 会单方面中断本次 MCP 调用并报错（即使外部执行手其实仍在后台正常推进，还可能与后续重试重叠）。
+> - **如何避免**：
+>   - **保守做法（不改宿主）**：把大任务拆成多个可在 2~3 分钟内完成的子步骤分批派单，适当控制 `maxSteps`，需要接着改时使用 `resumeRunId` 分段续聊即可。
+>   - **彻底解除限制（放宽宿主计时器）**：若希望外部执行手稳定跑完长链路多步任务，需要放宽 Antigravity 宿主 `language_server` 内的 180 秒硬编码超时（例如调整至 `600s` / 10 分钟）。可在关闭 Antigravity 并**做好原文件备份**后，通过唯一报错字符串 `"MCP tool call to server %q timed out after %s"` 的代码交叉引用（xref）定位其前方相邻的两处 64 位纳秒立即数（`180_000_000_000` ns，分别用于 `context.WithTimeout` 计时与报错文本格式化），将这 16 字节原地替换为目标秒数对应的纳秒值（不改变文件长度；Antigravity 每次版本更新覆盖 `language_server` 后需重新修改）。
+
 <table>
 <tr>
 <td width="50%" valign="top">
