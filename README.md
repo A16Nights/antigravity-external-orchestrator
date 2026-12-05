@@ -38,7 +38,7 @@
 >   2. **写进规则 / 长期记忆兜底（不推荐作为主力方案）**：在 `AGENTS.md` 或记忆里写明“遇到 3 分钟超时先别立刻重跑，先调用 `worker_history` 确认外部执行手是否仍在后台运行或已写完文件”。**缺点**：满 3 分钟宿主依然会硬掐断，主脑必须额外多花几轮查状态、等收尾、重读改动；常驻规则还会每轮占用上下文，并在其他无关任务卡顿时容易诱发多余联想，对长链路编码与自修治标不治本。
 >   3. **推荐：使用本仓库内置的可选 10 分钟补丁（默认零侵入，按需手动启用）**：我们已在 [`patches/`](./patches/) 目录提供了跨版本自适应补丁与一键双击脚本（支持 Windows x64 `language_server.exe`，仅原地改写 16 字节并自动备份 `.bak-mcp-timeout`，找不到唯一签名直接中止绝不盲改）：
 >      - **启用 10 分钟超时**：先彻底退出 Antigravity，再双击运行 [`patches/apply-mcp-timeout-10m.bat`](./patches/apply-mcp-timeout-10m.bat)（或命令行 `node patches/patch-mcp-timeout.cjs --apply --timeout 600`，支持 60～3600 秒自定义）；
->      - **随时一键还原**：退出 Antigravity 后双击 [`patches/restore-mcp-timeout-3m.bat`](./patches/restore-mcp-timeout-3m.bat) 即可比特级还原回官方 3 分钟；
+>      - **随时一键还原**：退出 Antigravity 后双击 [`patches/restore-mcp-timeout-3m.bat`](./patches/restore-mcp-timeout-3m.bat) 即可还原回官方 3 分钟超时；
 >      - **💡 共用提示**：**苍蓝协奏台**与**[苍蓝星瞳](https://github.com/A16Nights/antigravity-azure-lens)**共用同一个 Antigravity 宿主补丁——**同时安装了两款插件只需在任意一个仓库里打一次补丁即可，两边（及所有其他 MCP 插件）都会同时生效，无需重复打**；每次 Antigravity 官方版本更新覆盖 `language_server.exe` 后重新双击运行一次即可。
 
 <table>

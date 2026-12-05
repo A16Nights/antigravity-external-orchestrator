@@ -43,9 +43,17 @@ function parseArgs(argv) {
     else if (a === "--apply") opts.mode = "apply";
     else if (a === "--restore") opts.mode = "restore";
     else if (a === "--no-backup") opts.noBackup = true;
-    else if (a === "--resources" && argv[i + 1]) opts.resources = argv[++i];
-    else if (a === "--target" && argv[i + 1]) opts.target = argv[++i];
-    else if (a === "--timeout" && argv[i + 1]) opts.timeoutSec = Number(argv[++i]);
+    else if (a === "--resources" || a === "--target" || a === "--timeout") {
+      if (i + 1 >= argv.length || !argv[i + 1]) {
+        throw new Error(`选项 ${a} 缺少必填参数值`);
+      }
+      const v = argv[++i];
+      if (a === "--resources") opts.resources = v;
+      else if (a === "--target") opts.target = v;
+      else opts.timeoutSec = Number(v);
+    } else {
+      throw new Error(`未识别的参数：${a}（请查阅脚本头部用法说明）`);
+    }
   }
   if (!opts.target) {
     opts.target = path.join(opts.resources, "bin", "language_server.exe");
@@ -68,9 +76,16 @@ function parsePeSections(buf) {
   if (peOff + 24 >= buf.length || buf.readUInt32LE(peOff) !== 0x00004550) {
     throw new Error("目标文件不是有效的 PE 可执行文件（缺少 PE 签名）");
   }
+  const magic = buf.readUInt16LE(peOff + 24);
+  if (magic !== 0x20b) {
+    throw new Error(`仅支持 Windows PE64 / x64 可执行文件（Optional Header magic=0x${magic.toString(16)}，期望 0x20b）`);
+  }
   const numSec = buf.readUInt16LE(peOff + 6);
   const optSize = buf.readUInt16LE(peOff + 20);
   const secStart = peOff + 24 + optSize;
+  if (secStart + numSec * 40 > buf.length) {
+    throw new Error("PE 节表越界（节表范围超出文件长度），文件可能已损坏");
+  }
   const sections = [];
   for (let i = 0; i < numSec; i++) {
     const o = secStart + i * 40;
@@ -225,7 +240,18 @@ function main() {
     throw new Error(`字节差异校验异常（diff=${diffCount}），已中止写入`);
   }
 
-  fs.writeFileSync(opts.target, patched);
+  const tmpPath = `${opts.target}.tmp-mcp-timeout.${process.pid}`;
+  try {
+    fs.writeFileSync(tmpPath, patched);
+    fs.renameSync(tmpPath, opts.target);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch (_) {
+      // 忽略清理临时文件时的错误
+    }
+    throw new Error(`写入补丁文件失败（原文件未被改动）：${err?.message || err}`);
+  }
   const verifyBuf = fs.readFileSync(opts.target);
   const afterInfo = locateTimeoutSites(verifyBuf);
   if (afterInfo.currentSec !== targetSec) {

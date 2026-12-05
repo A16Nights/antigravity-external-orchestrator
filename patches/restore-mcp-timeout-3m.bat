@@ -33,7 +33,7 @@ node "%~dp0patch-mcp-timeout.cjs" --restore
 set "EXIT_CODE=%errorlevel%"
 echo.
 if "%EXIT_CODE%"=="0" (
-  echo [完成 / DONE] 已比特级还原回 Antigravity 官方默认 3 分钟超时！
+  echo [完成 / DONE] 已还原回 Antigravity 官方默认 3 分钟超时！
 ) else (
   echo [失败 / FAILED] 还原未完成，请查看上方提示信息。
 )

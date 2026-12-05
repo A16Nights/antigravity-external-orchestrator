@@ -36,7 +36,7 @@ if "%EXIT_CODE%"=="0" (
   echo [完成 / DONE] 补丁已就绪！现在可以重新打开 Antigravity 畅用星瞳与协奏台啦~
   echo [提示] 每次 Antigravity 官方版本更新后，重新双击运行本脚本一次即可。
 ) else (
-  echo [失败 / FAILED] 未写入任何修改，请查看上方提示信息。
+  echo [失败 / FAILED] 补丁未成功完成，请查看上方提示信息（如已产生备份，可运行 restore-mcp-timeout-3m.bat 还原）。
 )
 echo.
 pause
