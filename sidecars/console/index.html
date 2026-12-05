@@ -290,6 +290,31 @@
       border: 1px solid var(--border);
       border-radius: 7px;
       font-size: 12px;
+      cursor: grab;
+      user-select: none;
+      transition: border-color 0.14s, background 0.14s, opacity 0.14s, transform 0.12s;
+    }
+    .fb-item:active { cursor: grabbing; }
+    .fb-item.dragging { opacity: 0.42; border-style: dashed; border-color: var(--accent, #7c9cff); }
+    .fb-item.drag-over-top { box-shadow: inset 0 2.5px 0 0 #38bdf8; border-top-color: #38bdf8; }
+    .fb-item.drag-over-bottom { box-shadow: inset 0 -2.5px 0 0 #38bdf8; border-bottom-color: #38bdf8; }
+    .fb-drag-handle {
+      color: var(--muted, #94a3b8);
+      font-size: 13px;
+      line-height: 1;
+      letter-spacing: -1px;
+      margin-right: 4px;
+      cursor: grab;
+      flex-shrink: 0;
+    }
+    .fb-label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .inline-row { display: flex; gap: 6px; align-items: center; }
     .inline-row > *:first-child { flex: 1; }
@@ -886,7 +911,7 @@
   </main>
 
   <!-- Provider Modal -->
-  <div id="provider-modal" class="modal-backdrop hidden" onclick="if(event.target===this) closeProviderModal()">
+  <div id="provider-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-head">
         <h2 id="pm-title">编辑模型渠道</h2>
@@ -956,7 +981,7 @@
   </div>
 
   <!-- Profile Modal (新建 / 编辑调度角色) -->
-  <div id="profile-modal" class="modal-backdrop hidden" onclick="if(event.target===this) closeProfileModal()">
+  <div id="profile-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-head">
         <h2 id="prof-modal-title">新建调度角色</h2>
@@ -1426,7 +1451,7 @@
         const onKey = (e) => { if (e.key === "Escape") close(false); };
         btnCancel.onclick = () => close(false);
         btnOk.onclick = () => close(true);
-        mask.onclick = (e) => { if (e.target === mask) close(false); };
+        // 禁止点击遮罩误关弹窗（防止框选文字拖出窗口时误关）
         window.addEventListener("keydown", onKey);
         document.body.appendChild(mask);
       });
@@ -1802,8 +1827,24 @@
           </div>
         `;
         grid.appendChild(card);
+        const primarySel = card.querySelector(`.prof-primary[data-profile="${key}"]`);
+        if (primarySel) {
+          primarySel.onchange = () => autoSaveRouting(`已保存 · ${prof.label || key} 首选模型`);
+        }
         renderFallbackItems(key, fallbacks);
       }
+
+      if (!defSel._autoSaveBound) {
+        defSel._autoSaveBound = true;
+        defSel.addEventListener("change", () => autoSaveRouting("已保存 · 默认调度角色"));
+      }
+      ["cb-enabled", "cb-threshold", "cb-cooldown", "wk-mode", "wk-default-steps", "wk-max-steps", "wk-cmd-timeout", "wk-allow-outside", "wk-per-turn-reinforce"].forEach((elId) => {
+        const el = document.getElementById(elId);
+        if (el && !el._autoSaveBound) {
+          el._autoSaveBound = true;
+          el.addEventListener("change", () => autoSaveRouting("已自动保存策略设置"));
+        }
+      });
 
       // 末尾追加「+ 新建调度角色」虚线卡片
       const addCard = document.createElement("div");
@@ -1856,6 +1897,18 @@
       }
     }
 
+    function formatModelSpecLabel(spec) {
+      const s = String(spec || "");
+      const idx = s.indexOf(":");
+      if (idx <= 0) return s;
+      const pid = s.slice(0, idx);
+      const model = s.slice(idx + 1);
+      const prov = (state.config?.providers || []).find((p) => p.id === pid);
+      return prov?.name ? `${prov.name} / ${model}` : s;
+    }
+
+    let _fbDragState = null;
+
     function renderFallbackItems(profileKey, fallbacks) {
       const box = document.querySelector(`[data-fb-list="${profileKey}"]`);
       if (!box) return;
@@ -1868,20 +1921,74 @@
       fallbacks.forEach((spec, idx) => {
         const row = document.createElement("div");
         row.className = "fb-item";
+        row.draggable = true;
+        row.dataset.idx = String(idx);
+        row.title = `按住拖动调整顺序 · ${spec}`;
         row.innerHTML = `
-          <span>#${idx + 1} · ${escapeHtml(spec)}</span>
-          <div style="display:flex;gap:4px;">
-            <button type="button" class="btn sm" ${idx === 0 ? "disabled" : ""}>↑</button>
-            <button type="button" class="btn sm" ${idx === fallbacks.length - 1 ? "disabled" : ""}>↓</button>
-            <button type="button" class="btn danger sm">✕</button>
-          </div>
+          <span class="fb-label">
+            <span class="fb-drag-handle" aria-hidden="true">⠿</span>
+            <span>#${idx + 1} · ${escapeHtml(formatModelSpecLabel(spec))}</span>
+          </span>
+          <button type="button" class="btn danger sm" style="flex-shrink:0;" title="移除备用模型">✕</button>
         `;
-        const btns = row.querySelectorAll("button");
-        btns[0].onclick = () => moveFallback(profileKey, idx, -1);
-        btns[1].onclick = () => moveFallback(profileKey, idx, 1);
-        btns[2].onclick = () => removeFallback(profileKey, idx);
+
+        row.addEventListener("dragstart", (e) => {
+          _fbDragState = { profileKey, fromIdx: idx };
+          row.classList.add("dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(idx));
+          }
+        });
+        row.addEventListener("dragend", () => {
+          row.classList.remove("dragging");
+          box.querySelectorAll(".fb-item").forEach((el) => {
+            el.classList.remove("drag-over-top", "drag-over-bottom");
+          });
+          _fbDragState = null;
+        });
+        row.addEventListener("dragover", (e) => {
+          if (!_fbDragState || _fbDragState.profileKey !== profileKey || _fbDragState.fromIdx === idx) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+          const rect = row.getBoundingClientRect();
+          const isTop = (e.clientY - rect.top) < rect.height / 2;
+          row.classList.toggle("drag-over-top", isTop);
+          row.classList.toggle("drag-over-bottom", !isTop);
+        });
+        row.addEventListener("dragleave", () => {
+          row.classList.remove("drag-over-top", "drag-over-bottom");
+        });
+        row.addEventListener("drop", (e) => {
+          e.preventDefault();
+          row.classList.remove("drag-over-top", "drag-over-bottom");
+          if (!_fbDragState || _fbDragState.profileKey !== profileKey) return;
+          const fromIdx = _fbDragState.fromIdx;
+          if (fromIdx === idx) return;
+          const rect = row.getBoundingClientRect();
+          const isTop = (e.clientY - rect.top) < rect.height / 2;
+          const list = [...(box._fallbacks || [])];
+          const [moved] = list.splice(fromIdx, 1);
+          let insertAt = isTop ? idx : idx + 1;
+          if (fromIdx < insertAt) insertAt -= 1;
+          list.splice(insertAt, 0, moved);
+          renderFallbackItems(profileKey, list);
+          autoSaveRouting("已保存 · 备用模型顺序");
+        });
+
+        const delBtn = row.querySelector("button");
+        if (delBtn) delBtn.onclick = (e) => { e.stopPropagation(); removeFallback(profileKey, idx); };
         box.appendChild(row);
       });
+    }
+
+    let _autoSaveTimer = null;
+    function autoSaveRouting(toastMsg = "已自动保存") {
+      if (_autoSaveTimer) clearTimeout(_autoSaveTimer);
+      _autoSaveTimer = setTimeout(() => {
+        _autoSaveTimer = null;
+        saveRoutingSettings({ silentRerender: true, toastMsg });
+      }, 120);
     }
 
     function addFallback(profileKey) {
@@ -1890,17 +1997,14 @@
       if (!val) return;
       const box = document.querySelector(`[data-fb-list="${profileKey}"]`);
       const list = [...(box?._fallbacks || [])];
-      if (!list.includes(val)) list.push(val);
+      if (list.includes(val)) {
+        toast("该备用模型已在容灾链中");
+        return;
+      }
+      list.push(val);
       renderFallbackItems(profileKey, list);
-    }
-
-    function moveFallback(profileKey, idx, delta) {
-      const box = document.querySelector(`[data-fb-list="${profileKey}"]`);
-      const list = [...(box?._fallbacks || [])];
-      const next = idx + delta;
-      if (next < 0 || next >= list.length) return;
-      [list[idx], list[next]] = [list[next], list[idx]];
-      renderFallbackItems(profileKey, list);
+      if (sel) sel.value = "";
+      autoSaveRouting("已保存 · 已添加备用模型");
     }
 
     function removeFallback(profileKey, idx) {
@@ -1908,9 +2012,10 @@
       const list = [...(box?._fallbacks || [])];
       list.splice(idx, 1);
       renderFallbackItems(profileKey, list);
+      autoSaveRouting("已保存 · 已移除备用模型");
     }
 
-    async function saveRoutingSettings() {
+    async function saveRoutingSettings(opts = {}) {
       const routingProfiles = {};
       const origProfiles = state.config.routing?.profiles || {};
       for (const [key, orig] of Object.entries(origProfiles)) {
@@ -1947,8 +2052,10 @@
       try {
         const res = await api("/api/routing", { method: "POST", body: JSON.stringify(payload) });
         state = res.state;
-        renderAll();
-        toast("路由与容灾策略已保存");
+        if (!opts.silentRerender) {
+          renderAll();
+        }
+        toast(opts.toastMsg || "路由与容灾策略已保存");
       } catch (e) {
         toast("保存失败：" + e.message, true);
       }
