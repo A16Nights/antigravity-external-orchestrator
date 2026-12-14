@@ -122,6 +122,7 @@ Real-time inline MCP App progress cards, execution monitor, full tool-call trace
   - `edit`: Create, modify, and patch files inside the workspace (blocks out-of-workspace writes unless explicitly enabled);
   - `full`: Additionally permits controlled terminal commands inside the workspace with timeout limits and dangerous-command guards.
 - **Deep Dual-Protocol Compatibility**: Supports both OpenAI-compatible APIs (including multi-turn `reasoning_content` pass-through for DeepSeek R1 / Reasoner) and Anthropic `/v1/messages`.
+- **Optional Reasoning Effort (Defaults to Model Native)**: Supports `default` (no parameter injected, preserving native model behavior), `none`, `minimal`, `low`, `medium`, `high`, and `xhigh` across four layers (`per-call override > profile > per-model > provider default > native default`). Automatically maps to OpenAI `reasoning_effort`, OpenRouter `reasoning`, and Anthropic `thinking` budgets, with automatic strip-and-retry on HTTP 400/422 unsupported-parameter errors.
 
 ### 2.5 v1.5 Anti-Rework & Safety Upgrades (no new MCP tools, optional `worker_execute` params)
 - **Lightweight Session Resume (`resumeRunId`)**: Pass a recent `runId` with a follow-up instruction to continue from the previous context and reuse prompt cache; sessions are cached for 15 minutes (max 10) and pruned automatically.

@@ -51,6 +51,11 @@ const TOOLS = [
         profile: { type: "string", description: "路由角色名（如 default / coder / fast / reasoner），省略则用默认角色" },
         provider: { type: "string", description: "可选：显式指定渠道 ID（会优先尝试该渠道，失败再按路由 fallback）" },
         model: { type: "string", description: "可选：显式指定模型 ID" },
+        reasoningEffort: {
+          type: "string",
+          enum: ["default", "none", "minimal", "low", "medium", "high", "xhigh"],
+          description: "可选：思考档位（默认 default 不覆盖，跟随角色/模型配置；可选 none / minimal / low / medium / high / xhigh）"
+        },
         mode: { type: "string", enum: ["readonly", "edit", "full"], description: "工具权限：readonly 仅只读探索；edit 可读写改文件；full 额外允许执行终端命令" },
         contextFiles: { type: "array", items: { type: "string" }, description: "可选：最多 5 个相对 cwd 的文件路径，预加载给执行手作为起始上下文" },
         maxSteps: { type: "number", description: "可选：最大工具循环步数（默认 28，上限受 config.worker.maxStepsLimit 限制，默认上限 60）" },
@@ -77,6 +82,11 @@ const TOOLS = [
         profile: { type: "string", description: "可选路由角色名" },
         provider: { type: "string", description: "可选指定渠道 ID" },
         model: { type: "string", description: "可选指定模型 ID" },
+        reasoningEffort: {
+          type: "string",
+          enum: ["default", "none", "minimal", "low", "medium", "high", "xhigh"],
+          description: "可选思考档位（默认 default 不覆盖，跟随角色/模型配置；可选 none / minimal / low / medium / high / xhigh）"
+        },
         temperature: { type: "number", description: "可选温度参数" },
         maxTokens: { type: "number", description: "可选最大输出 token 数" }
       }

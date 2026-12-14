@@ -347,6 +347,24 @@
     }
     .chip button:hover,
     .chip button.link-btn:hover { color: var(--danger) !important; background: rgba(244, 63, 94, 0.14) !important; }
+    .chip-effort {
+      width: auto !important;
+      min-width: 54px;
+      padding: 1px 5px !important;
+      font-size: 11px !important;
+      line-height: 1.3;
+      border-radius: 999px !important;
+      border: 1px solid var(--border) !important;
+      background: var(--panel) !important;
+      color: var(--muted) !important;
+      cursor: pointer;
+    }
+    .chip-effort.effort-active {
+      border-color: var(--accent) !important;
+      background: rgba(124, 156, 255, 0.16) !important;
+      color: var(--accent) !important;
+      font-weight: 600;
+    }
 
     /* Runs list */
     .run-card {
@@ -882,6 +900,18 @@
           </div>
         </div>
         <div class="field">
+          <label>思考档位（可选，默认不覆盖）</label>
+          <select id="pg-effort">
+            <option value="">默认（跟随角色 / 模型配置）</option>
+            <option value="none">关闭思考 (none)</option>
+            <option value="minimal">极简思考 (minimal)</option>
+            <option value="low">低档思考 (low)</option>
+            <option value="medium">中档思考 (medium)</option>
+            <option value="high">高档思考 (high)</option>
+            <option value="xhigh">超高思考 (xhigh)</option>
+          </select>
+        </div>
+        <div class="field">
           <label>System Prompt（可选）</label>
           <input id="pg-system" type="text" placeholder="例如：你是一个精简的代码助理，用中文简明作答。" />
         </div>
@@ -941,6 +971,19 @@
         </div>
       </div>
       <div class="field">
+        <label>渠道默认思考档位（可选）</label>
+        <select id="pm-default-effort">
+          <option value="">默认思考档位（不额外传参，由模型原生决定）</option>
+          <option value="none">关闭思考 (none)</option>
+          <option value="minimal">极简思考 (minimal)</option>
+          <option value="low">低档思考 (low)</option>
+          <option value="medium">中档思考 (medium)</option>
+          <option value="high">高档思考 (high)</option>
+          <option value="xhigh">超高思考 (xhigh)</option>
+        </select>
+        <div class="hint">单个模型未单独指定思考档位时使用此项；设为「默认思考档位」时不向下游注入思考参数，兼容所有模型。</div>
+      </div>
+      <div class="field">
         <label>Base URL *</label>
         <input id="pm-baseurl" type="text" placeholder="例如：https://api.deepseek.com/v1 或 http://127.0.0.1:18899/v1" />
         <div class="hint">支持自动补全 /v1/chat/completions，避免出现重复 /v1/v1 路径。</div>
@@ -955,7 +998,7 @@
       </div>
       <div class="field">
         <label style="display:flex;align-items:center;justify-content:space-between;">
-          <span>可用模型列表（点击设为默认模型）</span>
+          <span>可用模型列表（点击模型名设为默认，右侧可单选思考档位）</span>
           <button type="button" class="btn sm" onclick="fetchModelsInModal()">↻ 从接口拉取模型</button>
         </label>
         <div class="inline-row" style="margin-bottom:6px;">
@@ -1014,6 +1057,18 @@
         </div>
       </div>
       <div class="field">
+        <label>角色思考档位（可选）</label>
+        <select id="prof-modal-effort">
+          <option value="">默认（跟随所选模型的思考档位）</option>
+          <option value="none">关闭思考 (none)</option>
+          <option value="minimal">极简思考 (minimal)</option>
+          <option value="low">低档思考 (low)</option>
+          <option value="medium">中档思考 (medium)</option>
+          <option value="high">高档思考 (high)</option>
+          <option value="xhigh">超高思考 (xhigh)</option>
+        </select>
+      </div>
+      <div class="field">
         <label>角色说明（适用场景）</label>
         <input id="prof-modal-desc" type="text" placeholder="例如：专注于只读代码审查、边界条件检查与潜在缺陷排查" />
       </div>
@@ -1044,7 +1099,45 @@
     let state = { config: { providers: [], routing: { profiles: {} }, circuitBreaker: {}, worker: {} }, presets: [], breakerStates: {}, runs: [], configPath: "", webUrl: "" };
     let modalModels = [];
     let modalDefaultModel = "";
+    let modalModelEfforts = {};
     let modalFetchedModels = [];
+
+    const REASONING_EFFORT_OPTIONS = [
+      { value: "", label: "默认思考档位", shortLabel: "默认" },
+      { value: "none", label: "关闭思考 (none)", shortLabel: "关闭" },
+      { value: "minimal", label: "极简思考 (minimal)", shortLabel: "极简" },
+      { value: "low", label: "低档思考 (low)", shortLabel: "低" },
+      { value: "medium", label: "中档思考 (medium)", shortLabel: "中" },
+      { value: "high", label: "高档思考 (high)", shortLabel: "高" },
+      { value: "xhigh", label: "超高思考 (xhigh)", shortLabel: "超高" }
+    ];
+
+    function normalizeEffortUi(val) {
+      const s = String(val || "").trim().toLowerCase();
+      if (!s || s === "default" || s === "auto") return "";
+      return REASONING_EFFORT_OPTIONS.some((o) => o.value === s) ? s : "";
+    }
+
+    function formatEffortShortLabel(val) {
+      const norm = normalizeEffortUi(val);
+      const found = REASONING_EFFORT_OPTIONS.find((o) => o.value === norm);
+      return found ? found.shortLabel : "默认";
+    }
+
+    function buildEffortSelectOptions(selectedValue, defaultLabel = "默认思考档位", compact = false) {
+      const cur = normalizeEffortUi(selectedValue);
+      return REASONING_EFFORT_OPTIONS.map((o) => {
+        const text = o.value === "" ? defaultLabel : (compact ? o.shortLabel : o.label);
+        return `<option value="${escapeHtml(o.value)}" ${o.value === cur ? "selected" : ""}>${escapeHtml(text)}</option>`;
+      }).join("");
+    }
+
+    function getProviderModelEffort(provider, model) {
+      if (!provider) return "";
+      const fromModel = normalizeEffortUi(provider.modelReasoningEffort?.[model]);
+      if (fromModel) return fromModel;
+      return normalizeEffortUi(provider.defaultReasoningEffort);
+    }
     let modalFetchedQuery = "";
     let modalSelectedQuery = "";
     let routingFilterQuery = "";
@@ -1240,9 +1333,11 @@
       for (const p of state.config.providers || []) {
         const models = (p.models && p.models.length) ? p.models : (p.defaultModel ? [p.defaultModel] : []);
         for (const m of models) {
+          const eff = getProviderModelEffort(p, m);
+          const effTag = eff ? ` [思考: ${formatEffortShortLabel(eff)}]` : "";
           opts.push({
             value: `${p.id}:${m}`,
-            label: `${p.name} / ${m}${p.enabled ? "" : " (未启用)"}`,
+            label: `${p.name} / ${m}${effTag}${p.enabled ? "" : " (未启用)"}`,
             enabled: p.enabled
           });
         }
@@ -1329,6 +1424,9 @@
           }
         }
 
+        const effortMap = p.modelReasoningEffort && typeof p.modelReasoningEffort === "object" ? p.modelReasoningEffort : {};
+        const customEffortCount = Object.keys(effortMap).filter((k) => normalizeEffortUi(effortMap[k])).length;
+        const defEffort = normalizeEffortUi(p.defaultReasoningEffort);
         const row = document.createElement("div");
         row.className = "provider-row" + (p.enabled ? "" : " disabled-row");
         row.innerHTML = `
@@ -1344,6 +1442,8 @@
               <span>地址: ${escapeHtml(p.baseUrl)}</span>
               <span>默认模型: ${escapeHtml(p.defaultModel || (p.models && p.models[0]) || "未设置")}</span>
               <span>模型数: ${(p.models || []).length}</span>
+              ${defEffort ? `<span style="color:var(--accent);">渠道思考: ${escapeHtml(formatEffortShortLabel(defEffort))}</span>` : ""}
+              ${customEffortCount > 0 ? `<span style="color:var(--accent);">单模型定档: ${customEffortCount}</span>` : ""}
             </div>
           </div>
           <div class="provider-actions">
@@ -1498,6 +1598,7 @@
         document.getElementById("pm-tag").value = p.tag || "自定义";
         document.getElementById("pm-protocol").value = p.protocol || "openai";
         document.getElementById("pm-timeout").value = p.timeoutMs || 120000;
+        document.getElementById("pm-default-effort").value = normalizeEffortUi(p.defaultReasoningEffort);
         document.getElementById("pm-baseurl").value = p.baseUrl || "";
         document.getElementById("pm-apikey").value = "";
         document.getElementById("pm-headers").value = p.headers && Object.keys(p.headers).length ? JSON.stringify(p.headers) : "";
@@ -1507,6 +1608,7 @@
         document.getElementById("pm-clearkey-wrap").classList.toggle("hidden", !p.hasApiKey);
         modalModels = [...(p.models || [])];
         modalDefaultModel = p.defaultModel || modalModels[0] || "";
+        modalModelEfforts = Object.assign({}, p.modelReasoningEffort || {});
       } else {
         const src = presetObj || { preset: "custom", name: "", tag: "自定义", protocol: "openai", baseUrl: "", models: [], defaultModel: "" };
         document.getElementById("pm-title").textContent = src.name ? ("添加渠道 · " + src.name) : "添加自定义渠道";
@@ -1516,6 +1618,7 @@
         document.getElementById("pm-tag").value = src.tag || "自定义";
         document.getElementById("pm-protocol").value = src.protocol || "openai";
         document.getElementById("pm-timeout").value = 120000;
+        document.getElementById("pm-default-effort").value = "";
         document.getElementById("pm-baseurl").value = src.baseUrl || "";
         document.getElementById("pm-apikey").value = "";
         document.getElementById("pm-headers").value = "";
@@ -1525,6 +1628,7 @@
         document.getElementById("pm-clearkey-wrap").classList.add("hidden");
         modalModels = [...(src.models || [])];
         modalDefaultModel = src.defaultModel || modalModels[0] || "";
+        modalModelEfforts = {};
       }
       renderModalModels();
       modal.classList.remove("hidden");
@@ -1566,16 +1670,31 @@
       for (const m of visible) {
         const chip = document.createElement("span");
         const isDef = m === modalDefaultModel;
+        const curEff = normalizeEffortUi(modalModelEfforts[m]);
         chip.className = "chip" + (isDef ? " default-chip" : "");
-        chip.title = isDef ? "当前默认模型" : "点击设为默认模型";
+        chip.title = isDef ? "当前默认模型（右侧可单选思考档位）" : "点击设为默认模型（右侧可单选思考档位）";
         chip.onclick = (e) => {
-          if (e.target.tagName === "BUTTON") return;
+          if (e.target.tagName === "BUTTON" || e.target.tagName === "SELECT" || e.target.tagName === "OPTION") return;
           modalDefaultModel = m;
           renderModalModels();
         };
-        chip.innerHTML = `<span>${isDef ? "★ " : ""}${escapeHtml(m)}</span><button type="button" class="link-btn" title="移除">×</button>`;
-        chip.querySelector("button").onclick = () => {
+        chip.innerHTML = `<span>${isDef ? "★ " : ""}${escapeHtml(m)}</span><select class="chip-effort${curEff ? " effort-active" : ""}" title="该模型的思考档位（默认=不覆盖/跟随渠道默认）">${buildEffortSelectOptions(curEff, "默认", true)}</select><button type="button" class="link-btn" title="移除">×</button>`;
+        const effSel = chip.querySelector("select");
+        effSel.onclick = (e) => e.stopPropagation();
+        effSel.onchange = (e) => {
+          e.stopPropagation();
+          const nextEff = normalizeEffortUi(effSel.value);
+          if (nextEff) {
+            modalModelEfforts[m] = nextEff;
+          } else {
+            delete modalModelEfforts[m];
+          }
+          effSel.classList.toggle("effort-active", Boolean(nextEff));
+        };
+        chip.querySelector("button").onclick = (e) => {
+          e.stopPropagation();
           modalModels = modalModels.filter((x) => x !== m);
+          delete modalModelEfforts[m];
           if (modalDefaultModel === m) modalDefaultModel = modalModels[0] || "";
           renderModalModels();
         };
@@ -1588,6 +1707,7 @@
       if (!modalModels.length) return;
       modalModels = [];
       modalDefaultModel = "";
+      modalModelEfforts = {};
       modalSelectedQuery = "";
       document.getElementById("pm-selected-search").value = "";
       renderModalModels();
@@ -1727,7 +1847,13 @@
         clearApiKey: document.getElementById("pm-clearkey").checked,
         headers: document.getElementById("pm-headers").value.trim(),
         models: modalModels,
-        defaultModel: modalDefaultModel
+        defaultModel: modalDefaultModel,
+        defaultReasoningEffort: normalizeEffortUi(document.getElementById("pm-default-effort").value),
+        modelReasoningEffort: Object.fromEntries(
+          modalModels
+            .map((m) => [m, normalizeEffortUi(modalModelEfforts[m])])
+            .filter(([, eff]) => Boolean(eff))
+        )
       };
       try {
         const res = await api("/api/provider", { method: "POST", body: JSON.stringify(payload) });
@@ -1801,6 +1927,7 @@
               ${isDefault ? '<span class="badge ok">默认</span>' : ""}
               ${!isBuiltin ? '<span class="badge" style="background:rgba(56,189,248,0.14);color:#38bdf8;">自定义</span>' : ""}
               ${prof.defaultMode ? `<span class="badge neutral" title="角色默认权限模式">模式: ${escapeHtml(prof.defaultMode)}</span>` : ""}
+              <span class="badge prof-effort-badge${normalizeEffortUi(prof.reasoningEffort) ? "" : " hidden"}" data-profile-badge="${escapeHtml(key)}" style="background:rgba(124,156,255,0.16);color:var(--accent);" title="角色思考档位">思考: ${escapeHtml(formatEffortShortLabel(prof.reasoningEffort))}</span>
               ${prof.systemPrompt ? '<span class="badge neutral" title="已配置角色专属 System Prompt">含专属指令</span>' : ""}
             </div>
             <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
@@ -1813,6 +1940,12 @@
             <label>首选模型 (Primary)</label>
             <select class="prof-primary" data-profile="${escapeHtml(key)}">
               ${buildModelSelectOptions(prof.primary || "", routingFilterQuery)}
+            </select>
+          </div>
+          <div class="field">
+            <label>思考档位 (Reasoning Effort)</label>
+            <select class="prof-effort" data-profile="${escapeHtml(key)}">
+              ${buildEffortSelectOptions(prof.reasoningEffort || "", "默认（跟随模型配置）")}
             </select>
           </div>
           <div class="field" style="margin-bottom:0;">
@@ -1830,6 +1963,18 @@
         const primarySel = card.querySelector(`.prof-primary[data-profile="${key}"]`);
         if (primarySel) {
           primarySel.onchange = () => autoSaveRouting(`已保存 · ${prof.label || key} 首选模型`);
+        }
+        const effortSel = card.querySelector(`.prof-effort[data-profile="${key}"]`);
+        if (effortSel) {
+          effortSel.onchange = () => {
+            const badgeEl = card.querySelector(`.prof-effort-badge[data-profile-badge="${key}"]`);
+            const effVal = normalizeEffortUi(effortSel.value);
+            if (badgeEl) {
+              badgeEl.classList.toggle("hidden", !effVal);
+              badgeEl.textContent = effVal ? `思考: ${formatEffortShortLabel(effVal)}` : "";
+            }
+            autoSaveRouting(`已保存 · ${prof.label || key} 思考档位`);
+          };
         }
         renderFallbackItems(key, fallbacks);
       }
@@ -1904,7 +2049,9 @@
       const pid = s.slice(0, idx);
       const model = s.slice(idx + 1);
       const prov = (state.config?.providers || []).find((p) => p.id === pid);
-      return prov?.name ? `${prov.name} / ${model}` : s;
+      const eff = getProviderModelEffort(prov, model);
+      const effTag = eff ? ` [思考: ${formatEffortShortLabel(eff)}]` : "";
+      return prov?.name ? `${prov.name} / ${model}${effTag}` : `${s}${effTag}`;
     }
 
     let _fbDragState = null;
@@ -2020,11 +2167,13 @@
       const origProfiles = state.config.routing?.profiles || {};
       for (const [key, orig] of Object.entries(origProfiles)) {
         const primaryEl = document.querySelector(`.prof-primary[data-profile="${key}"]`);
+        const effortEl = document.querySelector(`.prof-effort[data-profile="${key}"]`);
         const fbBox = document.querySelector(`[data-fb-list="${key}"]`);
         routingProfiles[key] = {
           label: orig.label || key,
           description: orig.description || "",
           defaultMode: orig.defaultMode || "",
+          reasoningEffort: effortEl ? normalizeEffortUi(effortEl.value) : normalizeEffortUi(orig.reasoningEffort),
           systemPrompt: orig.systemPrompt || "",
           primary: primaryEl ? primaryEl.value : orig.primary,
           fallbacks: fbBox?._fallbacks || orig.fallbacks || []
@@ -2086,6 +2235,9 @@
       keyInput.disabled = isEdit;
       document.getElementById("prof-modal-label").value = isEdit ? (prof.label || profileKey) : "";
       document.getElementById("prof-modal-mode").value = isEdit ? (prof.defaultMode || "") : "";
+      const curEffortEl = isEdit ? document.querySelector(`.prof-effort[data-profile="${profileKey}"]`) : null;
+      const curEffort = curEffortEl ? curEffortEl.value : (prof.reasoningEffort || "");
+      document.getElementById("prof-modal-effort").value = isEdit ? normalizeEffortUi(curEffort) : "";
       document.getElementById("prof-modal-desc").value = isEdit ? (prof.description || "") : "";
       document.getElementById("prof-modal-sysprompt").value = isEdit ? (prof.systemPrompt || "") : "";
       document.getElementById("prof-modal-avoid").value = isEdit && Array.isArray(prof.avoidWhen) ? prof.avoidWhen.join("\n") : "";
@@ -2110,6 +2262,7 @@
       const key = document.getElementById("prof-modal-key").value.trim();
       const label = document.getElementById("prof-modal-label").value.trim();
       const defaultMode = document.getElementById("prof-modal-mode").value;
+      const reasoningEffort = normalizeEffortUi(document.getElementById("prof-modal-effort").value);
       const primary = document.getElementById("prof-modal-primary").value;
       const description = document.getElementById("prof-modal-desc").value.trim();
       const systemPrompt = document.getElementById("prof-modal-sysprompt").value.trim();
@@ -2143,6 +2296,7 @@
             key,
             label,
             defaultMode,
+            reasoningEffort,
             primary,
             description,
             systemPrompt,
@@ -2512,6 +2666,7 @@
               <span class="badge ${statusClass}">${escapeHtml(formatRunStatusLabel(r.status))}</span>
               <span class="badge neutral">${r.kind === "generate" ? "单轮生成" : (r.mode ? "自主执行 · " + escapeHtml(r.mode) : "自主执行")}</span>
               ${renderProfileBadgeHtml(r)}
+              ${normalizeEffortUi(r.reasoningEffort) ? `<span class="badge" style="background:rgba(124,156,255,0.16);color:var(--accent);">思考: ${escapeHtml(formatEffortShortLabel(r.reasoningEffort))}</span>` : ""}
               ${r.fallbackUsed ? '<span class="badge warn">已触发 Fallback</span>' : ""}
               <span style="font-size:12px;color:var(--muted);">${escapeHtml(r.providerId || "-")} : ${escapeHtml(r.model || "-")}</span>
             </div>
@@ -2873,9 +3028,11 @@
         return;
       }
       const mode = document.getElementById("pg-target-mode").value;
+      const pgEffort = normalizeEffortUi(document.getElementById("pg-effort")?.value);
       const body = {
         prompt,
-        system: document.getElementById("pg-system").value.trim() || undefined
+        system: document.getElementById("pg-system").value.trim() || undefined,
+        ...(pgEffort ? { reasoningEffort: pgEffort } : {})
       };
       if (mode === "profile") {
         body.profile = document.getElementById("pg-profile").value;
@@ -2909,6 +3066,7 @@
         }
         document.getElementById("pg-meta-badges").innerHTML = `
           <span class="badge ok">${escapeHtml(r.providerName || r.providerId)} : ${escapeHtml(r.model)}</span>
+          ${normalizeEffortUi(r.reasoningEffort) ? `<span class="badge" style="background:rgba(124,156,255,0.16);color:var(--accent);">思考: ${escapeHtml(formatEffortShortLabel(r.reasoningEffort))}</span>` : '<span class="badge neutral">思考: 默认</span>'}
           <span class="badge neutral">${r.latencyMs}ms</span>
           <span class="badge neutral">${r.usage?.totalTokens || 0} tokens</span>
           ${r.fallbackUsed ? '<span class="badge warn">触发 Fallback</span>' : ""}

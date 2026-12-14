@@ -465,6 +465,7 @@ const server = http.createServer(async (req, res) => {
           profile: body.profile,
           provider: body.provider,
           model: body.model,
+          reasoningEffort: body.reasoningEffort || undefined,
           temperature: body.temperature !== undefined && body.temperature !== "" ? Number(body.temperature) : undefined,
           maxTokens: body.maxTokens !== undefined && body.maxTokens !== "" ? Number(body.maxTokens) : undefined,
           ignoreMasterSwitch: true

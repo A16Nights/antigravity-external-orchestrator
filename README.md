@@ -122,6 +122,7 @@
   - `edit`：允许创建、编辑、局部替换工作区内文件（自动拦截越界路径，除非显式开启允许工作区外访问）；
   - `full`：额外允许在工作区内执行受控终端命令（带超时控制与高危命令拦截）。
 - **双协议深度兼容**：原生支持 OpenAI 兼容协议（含 DeepSeek R1 / Reasoner 的 `reasoning_content` 多轮工具调用透传）与 Anthropic `/v1/messages` 协议。
+- **可选思考档位（Reasoning Effort，默认不覆盖）**：支持 `default`（默认，不注入参数由模型原生决定）/ `none` / `minimal` / `low` / `medium` / `high` / `xhigh`；可在单次派单参数（`worker_execute` / `worker_generate` / Playground）、调度角色、渠道单模型与渠道默认四个层级灵活配置（优先级由细到粗），自动适配 OpenAI `reasoning_effort`、OpenRouter `reasoning` 对象与 Anthropic `thinking` 预算，遇上游不支持该参数返回 400/422 时自动剥离重试不中断任务。
 
 ### 2.5 v1.5 防返工与安全进阶（零新增 MCP 工具，`worker_execute` 可选参数）
 - **轻量会话续聊（`resumeRunId`）**：传入近期派单返回的 `runId` 追一句纠偏指令即可接着上次上下文继续，复用 Prompt Cache；默认缓存 15 分钟、最多 10 条，自动过期清理。
