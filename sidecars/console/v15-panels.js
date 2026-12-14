@@ -139,7 +139,7 @@
 
   window.rollbackOrchestratorRun = async function rollbackOrchestratorRun(runId) {
     if (!runId) return;
-    if (!confirm(`确定要一键回滚派单 ${runId} 的全部文件改动吗？\n\n• 原有文件将恢复为修改前内容\n• 本次新建的文件将被删除`)) {
+    if (!await window.azureConfirm({ title: "回滚派单", okText: "确认回滚", message: `确定要一键回滚派单 ${runId} 的全部文件改动吗？\n\n• 原有文件将恢复为修改前内容\n• 本次新建的文件将被删除` })) {
       return;
     }
     try {
@@ -150,7 +150,7 @@
           .map((c) => `• ${c.path}（${c.reason === "deleted" ? "已被删除" : c.reason === "recreated" ? "已被重新创建" : "已被后续修改"}）`)
           .join("\n");
         const more = resp.data.conflicts.length > 20 ? `\n…等共 ${resp.data.conflicts.length} 个文件` : "";
-        if (!confirm(`⚠ 以下文件在该次派单之后又被修改过：\n\n${list}${more}\n\n强制回滚会覆盖这些后发修改。\n点「确定」强制覆盖回滚，点「取消」保留当前文件。`)) {
+        if (!await window.azureConfirm({ title: "文件冲突", okText: "强制覆盖回滚", message: `⚠ 以下文件在该次派单之后又被修改过：\n\n${list}${more}\n\n强制回滚会覆盖这些后发修改。\n点「取消」保留当前文件。` })) {
           showToast("已取消回滚，当前文件保持不变");
           return;
         }

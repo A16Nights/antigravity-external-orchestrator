@@ -1,4 +1,3 @@
-import os from "node:os";
 import { checkGithubUpdate, applyPluginUpdate } from "../../lib/update-checker.mjs";
 import { isLeftSidebarEnabled, setLeftSidebarEnabled, listOwnedPluginsNavState, registerSidecarRuntime, refreshAntigravityMcpServers, injectSidebarToggleWidget } from "../../lib/sidebar-nav.mjs";
 import { handleAzureThemeHttp } from "../../lib/azure-theme.mjs";
@@ -189,15 +188,13 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "POST" && pathname === "/api/apply-update") {
         const body = await readBody(req).catch(() => ({}));
         const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-        const dataDir = path.join(os.homedir(), ".gemini", "external-orchestrator");
-        const cfgFile = path.join(dataDir, "config.json");
         const result = await applyPluginUpdate({
           pluginRoot,
           repo: "A16Nights/antigravity-external-orchestrator",
           force: Boolean(body?.force),
           allowDirtyGit: false,
-          backupFiles: fs.existsSync(cfgFile) ? [cfgFile] : [],
-          backupBaseDir: fs.existsSync(dataDir) ? path.join(dataDir, "backups") : "",
+          backupFiles: [store.configPath],
+          backupBaseDir: path.join(path.dirname(store.configPath), "backups"),
         });
         const conflict = ["DIRTY_WORKTREE", "UPDATE_IN_PROGRESS"].includes(result.code);
         sendJson(res, result.ok ? 200 : conflict ? 409 : 500, result);
