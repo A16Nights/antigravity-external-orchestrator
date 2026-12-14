@@ -360,6 +360,163 @@ test("e2e: default omits reasoning_effort, per-model & profile & override apply 
     });
     assert.equal(w2.reasoningEffort, "medium");
     assert.equal(seen[7].reasoning_effort, "medium");
+
+    // 7. resumeRunId with explicit reasoningEffort: "default" clears inherited effort
+    const w3 = await executeWorkerTask(store, {
+      task: "reset to default effort",
+      cwd: dir,
+      resumeRunId: w2.runId,
+      reasoningEffort: "default",
+      ignoreMasterSwitch: true
+    });
+    assert.equal(w3.reasoningEffort || "", "");
+    assert.equal(seen[8].reasoning_effort, undefined);
+  } finally {
+    await mock.close();
+    removeTempDir(dir);
+  }
+});
+
+test("reasoning-effort: P1/P2 boundaries (Anthropic margin, prototype keys, empty allowedModels, error regex)", () => {
+  // Anthropic explicitMaxTokens keeps >= 256 output margin
+  const ant1100 = { model: "claude", max_tokens: 1100, messages: [] };
+  const r1100 = applyAnthropicReasoningEffort(ant1100, { effort: "low", explicitMaxTokens: true });
+  assert.equal(r1100.applied, false);
+  assert.equal("thinking" in ant1100, false);
+
+  const ant2048 = { model: "claude", max_tokens: 2048, temperature: 0.5, messages: [] };
+  const r2048 = applyAnthropicReasoningEffort(ant2048, { effort: "high", explicitMaxTokens: true });
+  assert.equal(r2048.applied, true);
+  assert.equal(ant2048.thinking.budget_tokens, 2048 - 256);
+  assert.equal("temperature" in ant2048, false);
+
+  // Prototype pollution / forbidden keys & empty allowedModels
+  const dirty = JSON.parse('{"__proto__":"high","constructor":"low","prototype":"medium","safe":"high"}');
+  const cleaned = normalizeModelReasoningEffortMap(dirty);
+  assert.deepEqual(cleaned, { safe: "high" });
+  assert.equal(Object.hasOwn(cleaned, "__proto__"), false);
+  assert.equal(Object.hasOwn(cleaned, "constructor"), false);
+
+  const clearedOnEmpty = normalizeModelReasoningEffortMap({ safe: "high" }, []);
+  assert.deepEqual(clearedOnEmpty, {});
+
+  assert.equal(
+    resolveEffectiveReasoningEffort({
+      provider: { modelReasoningEffort: { safe: "high" } },
+      model: "toString"
+    }),
+    ""
+  );
+
+  // Error classifier: underscore, Chinese, and thinking block exclusion
+  assert.equal(isUnsupportedReasoningParamError("HTTP 400: reasoning_effort not_supported"), true);
+  assert.equal(isUnsupportedReasoningParamError("HTTP 400: 该模型不支持 reasoning_effort 参数"), true);
+  assert.equal(isUnsupportedReasoningParamError("HTTP 400: Invalid thinking block in messages[1]"), false);
+});
+
+test("e2e: wrap-up call omits reasoning_effort even when model/profile is xhigh; temperature-with-reasoning retries preserving effort", async () => {
+  const dir = makeTempDir("eo-effort-wrap-");
+  const seen = [];
+  let callIndex = 0;
+  const mock = await startMockServer((req, res, body) => {
+    seen.push({
+      model: body.model,
+      max_tokens: body.max_tokens,
+      temperature: body.temperature,
+      reasoning_effort: body.reasoning_effort,
+      hasTools: Array.isArray(body.tools) && body.tools.length > 0
+    });
+    callIndex++;
+    if (body.model === "gpt-5-alias" && body.temperature !== undefined && body.reasoning_effort) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "temperature is not supported with reasoning_effort" } }));
+      return;
+    }
+    if (body.model === "m-loop" && Array.isArray(body.tools) && body.tools.length > 0) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        choices: [{
+          finish_reason: "tool_calls",
+          message: {
+            role: "assistant",
+            content: "",
+            tool_calls: [{ id: `tc_${callIndex}`, type: "function", function: { name: "list_dir", arguments: "{}" } }]
+          }
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+      }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({
+      choices: [{ finish_reason: "stop", message: { role: "assistant", content: "wrapped-ok" } }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+    }));
+  });
+
+  try {
+    const store = new OrchestratorStore(dir);
+    store.upsertProvider({
+      id: "hub",
+      name: "Hub",
+      protocol: "openai",
+      baseUrl: `${mock.url}/v1`,
+      apiKey: "k",
+      enabled: true,
+      models: ["m-loop", "gpt-5-alias"],
+      defaultModel: "m-loop",
+      defaultReasoningEffort: "low",
+      modelReasoningEffort: { "m-loop": "xhigh", "gpt-5-alias": "high" }
+    });
+    store.upsertRoutingProfile({
+      key: "default",
+      label: "默认",
+      primary: "hub:m-loop",
+      reasoningEffort: "xhigh"
+    });
+
+    // 1. maxSteps: 1 -> step 1 runs with xhigh, wrap-up (max_tokens: 512) must omit reasoning_effort
+    const w = await executeWorkerTask(store, {
+      task: "inspect",
+      cwd: dir,
+      mode: "readonly",
+      maxSteps: 1,
+      ignoreMasterSwitch: true
+    });
+    assert.equal(w.status, "max_steps_reached");
+    assert.equal(seen[0].hasTools, true);
+    assert.equal(seen[0].reasoning_effort, "xhigh");
+    assert.equal(seen[1].hasTools, false);
+    assert.equal(seen[1].max_tokens, 512);
+    assert.equal(seen[1].reasoning_effort, undefined);
+
+    // 2. OpenAI non-regex alias model rejects temperature + reasoning_effort -> strips temperature and keeps effort
+    const g = await generateOnce(store, {
+      prompt: "hi",
+      provider: "hub",
+      model: "gpt-5-alias",
+      temperature: 0.7,
+      ignoreMasterSwitch: true
+    });
+    assert.equal(g.text, "wrapped-ok");
+    assert.equal(g.reasoningEffort, "high");
+    assert.equal(seen[2].temperature, 0.7);
+    assert.equal(seen[2].reasoning_effort, "high");
+    assert.equal(seen[3].temperature, undefined);
+    assert.equal(seen[3].reasoning_effort, "high");
+
+    // 3. Merging newly fetched models via upsertProvider preserves existing modelReasoningEffort & defaultReasoningEffort
+    const existing = store.getProviderWithSecret("hub");
+    const merged = Array.from(new Set([...(existing.models || []), "new-fetched-model"]));
+    const saved = store.upsertProvider({
+      id: existing.id,
+      name: existing.name,
+      protocol: existing.protocol,
+      baseUrl: existing.baseUrl,
+      models: merged
+    });
+    assert.equal(saved.defaultReasoningEffort, "low");
+    assert.deepEqual(saved.modelReasoningEffort, { "m-loop": "xhigh", "gpt-5-alias": "high" });
   } finally {
     await mock.close();
     removeTempDir(dir);

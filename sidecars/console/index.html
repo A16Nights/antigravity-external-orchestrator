@@ -1172,6 +1172,11 @@
       window._eoToastTimer = setTimeout(() => el.classList.remove("show"), 2600);
     }
 
+    function cssEsc(s) {
+      if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(String(s ?? ""));
+      return String(s ?? "").replace(/["\\]/g, "\\$&");
+    }
+
     function escapeHtml(s) {
       return String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
     }
@@ -1960,14 +1965,15 @@
           </div>
         `;
         grid.appendChild(card);
-        const primarySel = card.querySelector(`.prof-primary[data-profile="${key}"]`);
+        const keyEsc = cssEsc(key);
+        const primarySel = card.querySelector(`.prof-primary[data-profile="${keyEsc}"]`);
         if (primarySel) {
           primarySel.onchange = () => autoSaveRouting(`已保存 · ${prof.label || key} 首选模型`);
         }
-        const effortSel = card.querySelector(`.prof-effort[data-profile="${key}"]`);
+        const effortSel = card.querySelector(`.prof-effort[data-profile="${keyEsc}"]`);
         if (effortSel) {
           effortSel.onchange = () => {
-            const badgeEl = card.querySelector(`.prof-effort-badge[data-profile-badge="${key}"]`);
+            const badgeEl = card.querySelector(`.prof-effort-badge[data-profile-badge="${keyEsc}"]`);
             const effVal = normalizeEffortUi(effortSel.value);
             if (badgeEl) {
               badgeEl.classList.toggle("hidden", !effVal);
@@ -2166,9 +2172,10 @@
       const routingProfiles = {};
       const origProfiles = state.config.routing?.profiles || {};
       for (const [key, orig] of Object.entries(origProfiles)) {
-        const primaryEl = document.querySelector(`.prof-primary[data-profile="${key}"]`);
-        const effortEl = document.querySelector(`.prof-effort[data-profile="${key}"]`);
-        const fbBox = document.querySelector(`[data-fb-list="${key}"]`);
+        const keyEsc = cssEsc(key);
+        const primaryEl = document.querySelector(`.prof-primary[data-profile="${keyEsc}"]`);
+        const effortEl = document.querySelector(`.prof-effort[data-profile="${keyEsc}"]`);
+        const fbBox = document.querySelector(`[data-fb-list="${keyEsc}"]`);
         routingProfiles[key] = {
           label: orig.label || key,
           description: orig.description || "",
@@ -2235,7 +2242,7 @@
       keyInput.disabled = isEdit;
       document.getElementById("prof-modal-label").value = isEdit ? (prof.label || profileKey) : "";
       document.getElementById("prof-modal-mode").value = isEdit ? (prof.defaultMode || "") : "";
-      const curEffortEl = isEdit ? document.querySelector(`.prof-effort[data-profile="${profileKey}"]`) : null;
+      const curEffortEl = isEdit ? document.querySelector(`.prof-effort[data-profile="${cssEsc(profileKey)}"]`) : null;
       const curEffort = curEffortEl ? curEffortEl.value : (prof.reasoningEffort || "");
       document.getElementById("prof-modal-effort").value = isEdit ? normalizeEffortUi(curEffort) : "";
       document.getElementById("prof-modal-desc").value = isEdit ? (prof.description || "") : "";
