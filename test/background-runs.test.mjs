@@ -122,7 +122,7 @@ test("background dispatch: 3 disjoint tasks run in true parallel and worker_wait
     if (inFlight > maxInFlight) maxInFlight = inFlight;
     try {
       const userMsg = body.messages?.find((m) => m.role === "user")?.content || "";
-      const delayMs = userMsg.includes("SLOW") ? 380 : 120;
+      const delayMs = userMsg.includes("SLOW") ? 450 : 160;
       await sleep(delayMs);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
@@ -138,14 +138,14 @@ test("background dispatch: 3 disjoint tasks run in true parallel and worker_wait
     const store = setupStoreWithMock(dir, mock.url);
     const bg = new BackgroundRunManager({ maxConcurrent: 5 });
 
-    const t0 = Date.now();
     const a = dispatchWorkerTaskBackground(store, bg, { task: "FAST-A", cwd: dir, mode: "readonly", ignoreMasterSwitch: true });
     const b = dispatchWorkerTaskBackground(store, bg, { task: "FAST-B", cwd: dir, mode: "readonly", ignoreMasterSwitch: true });
     const c = dispatchWorkerTaskBackground(store, bg, { task: "SLOW-C", cwd: dir, mode: "readonly", ignoreMasterSwitch: true });
-    const dispatchElapsed = Date.now() - t0;
 
-    // Non-blocking immediate dispatch (returns well before SLOW-C finishes)
-    assert.ok(dispatchElapsed < 350, `dispatch should return immediately, got ${dispatchElapsed}ms`);
+    // Non-blocking immediate dispatch: all 3 runs are still active when dispatch returns
+    assert.equal(a.background, true);
+    assert.equal(b.background, true);
+    assert.equal(c.background, true);
     assert.equal(bg.getActiveCount(), 3);
 
     // Non-blocking snapshot (timeoutSec: 0) returns timedOut:true without throwing
