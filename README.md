@@ -29,7 +29,8 @@
 面向 **Google Antigravity** 的零依赖多渠道外部模型协同调度插件。完全基于 Antigravity 官方标准的 **MCP Server + Sidecar Web UI + MCP App 内联进度卡片 + Skill + Rule + Lifecycle Hook** 架构构建，不动 `app.asar`，客户端版本升级无忧。
 
 > [!TIP]
-> **零侵入原生规避 3 分钟 MCP 超时 + 释放主脑并行工作（v1.8.0+ 推荐）**：
+> **v1.9.0 更新亮点：后台并发多子代理支持主动取消与自动提醒。** `worker_cancel(runIds)` 可直接中断外部请求，`PreInvocation` 会提醒主脑收取遗漏的结果。
+>
 > Google Antigravity 宿主 `language_server` 对单次同步 MCP 工具调用有内置 **3 分钟（`180s`）超时限制**。现在只需在 `worker_execute` / `worker_generate` 传入 **`background: true`**，即可毫秒级返回 `runId` 在后台启动多个写域不重叠的并发子代理，主脑立即拿回控制权继续干活，随后通过 **`worker_wait(runIds, mode: "any" | "all", timeoutSec)`** 增量回收结果——**无需改宿主、不阻塞主脑计时器、彻底规避 3 分钟超时**。
 >
 > 如习惯同步阻塞长任务或需要给其他同步 MCP 工具放宽超时，仍可按需使用 [`patches/`](./patches/) 目录内置的 10 分钟可选补丁（Windows x64，仅原地改写 16 字节并自动备份 `.bak-mcp-timeout`，与[苍蓝星瞳](https://github.com/A16Nights/antigravity-azure-lens)共用，双击 [`patches/apply-mcp-timeout-10m.bat`](./patches/apply-mcp-timeout-10m.bat) 启用，[`patches/restore-mcp-timeout-3m.bat`](./patches/restore-mcp-timeout-3m.bat) 一键还原）。
@@ -230,6 +231,7 @@ git clone https://github.com/A16Nights/antigravity-external-orchestrator.git ~/.
 | `worker_list_models` | 查看已配置的外部渠道（密钥自动脱敏）、可用模型、所有内置/自定义调度角色路由与断路器实时状态 |
 | `worker_execute` | 委派多步文件读写/编辑/搜索或终端命令任务给指定调度角色（`profile`），支持 `background: true` 后台并发派单、实时内联进度卡片与可选思考档位 |
 | `worker_wait` | 等待并回收一个或多个后台任务（`background: true`）的结果，支持 `mode: "any" \| "all"` 与无报错超时快照（附仍在跑任务的实时步数与进度） |
+| `worker_cancel` | 主动取消一个或多个运行中或待收割的后台任务（`AbortController` 实时中断请求、不污染渠道断路器，释放写域锁与并发槽位） |
 | `worker_generate` | 使用指定调度角色或模型执行单轮快速文本/代码生成、总结、翻译或分析（不触碰本地文件系统，支持 `background: true` 与可选思考档位） |
 | `worker_test_provider` | 测试指定外部模型渠道的连通性、协议兼容性与响应延迟 |
 | `worker_history` | 查看近期外部执行手任务记录列表（含调度角色名称、耗时、Token），或按 `runId` 查看完整工具调用轨迹 |

@@ -32,8 +32,9 @@ description: >-
    - 可选项目配置：仓库根 `.external-orchestrator.json` 可预设 `defaultVerifyCommand`、`readonlyPaths`、`preferredProfiles`；密钥类文件默认不可读，工具输出自动脱敏。
 3. `worker_generate(prompt, system?, profile?, provider?, model?, reasoningEffort?, temperature?, maxTokens?, background?)`：单轮生成、翻译、总结或文本处理（不触碰文件系统；支持 `background: true` 后台并发）。
 4. `worker_wait(runIds, mode?, timeoutSec?, includeTrace?)`：等待并回收一个或多个后台任务的结果。`mode: "any"` 任一完成即返回便于流式验收，`mode: "all"` 等全部完成；超时（默认 30s，上限 120s）不报错，返回已完成结果与仍在跑任务的实时步数和当前动作。
-5. `worker_test_provider(provider, model?)`：测试指定渠道的连通性与延迟。
-6. `worker_history(limit?, runId?)`：查看历史运行概要或单次任务的完整轨迹。
+5. `worker_cancel(runIds)`：主动中断指定后台任务的外部 API 请求，释放写域锁与并发槽位。主动取消不计入渠道断路器的失败次数。
+6. `worker_test_provider(provider, model?)`：测试指定渠道的连通性与延迟。
+7. `worker_history(limit?, runId?)`：查看历史运行概要或单次任务的完整轨迹。
 
 ## 主规划手主动调度流程（重要）
 1. **主动识别可外包任务**：遇到多文件改动、批量编辑、样板代码编写、大范围只读调研、长文本生成/翻译时，主动规划并派单，不必等用户点名；单文件 15 行内微调、强依赖当前对话隐式上下文的修改、简单问答和高危不可逆操作由主脑直接完成。

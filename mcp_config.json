@@ -10,6 +10,9 @@
         "worker_wait": {
           "eager": true
         },
+        "worker_cancel": {
+          "eager": true
+        },
         "worker_generate": {
           "eager": true
         },

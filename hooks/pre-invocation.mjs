@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { OrchestratorStore } from "../lib/store.mjs";
+import { readUncollectedRuns } from "../lib/background-runs.mjs";
 import { isExternalModel } from "../lib/external-model-guard.mjs";
 
 const DATA_DIR = process.env.EXTERNAL_ORCHESTRATOR_DATA_DIR
@@ -61,27 +62,19 @@ async function main() {
       process.stdout.write("{}\n");
       return;
     }
-    if (cfg.worker?.perTurnReinforce === false) {
-      process.stdout.write("{}\n");
-      return;
+    const pending = readUncollectedRuns(path.join(DATA_DIR, "bg-uncollected.json"));
+    const injectSteps = [];
+    const inject = systemMessage => injectSteps.push({ systemMessage: { systemMessage } });
+    const emit = () => process.stdout.write(JSON.stringify(injectSteps.length ? { injectSteps } : {}) + "\n");
+    if (pending.length) {
+      const labels = pending.map(r => `${r.runId} (${r.status})`).join(", ");
+      const ids = JSON.stringify(pending.map(r => r.runId));
+      inject(`[苍蓝协奏台 · 待收割后台任务] 有 ${pending.length} 条后台派单已完成尚未回收：${labels}。请尽快调用 worker_wait(runIds: ${ids}) 收取结果，或调用 worker_cancel 清理不再需要的记录。`);
     }
 
-    // 仅对外接自定义模型生效；Antigravity 内部模型自动跳过
-    if (!isExternalModel(input)) {
-      process.stdout.write("{}\n");
-      return;
-    }
-
+    if (cfg.worker?.perTurnReinforce === false || !isExternalModel(input)) return emit();
     const enabledProviders = (cfg.providers || []).filter((p) => p && p.enabled !== false);
-    if (!enabledProviders.length) {
-      process.stdout.write("{}\n");
-      return;
-    }
-
-    if (shouldSkipSameTurn(input)) {
-      process.stdout.write("{}\n");
-      return;
-    }
+    if (!enabledProviders.length || shouldSkipSameTurn(input)) return emit();
 
     const names = enabledProviders
       .slice(0, 4)
@@ -93,17 +86,8 @@ async function main() {
       `[苍蓝协奏台 · 派单提醒] 本机已启用外部高性价比执行手（${names}${extra}）。` +
       `凡涉及读多个/长文件、写 >15 行代码、重构、跑命令查长日志或长文本生成，优先调用 worker_execute / worker_generate 派单执行并轻量抽查验收，节省主脑 Token。`;
 
-    process.stdout.write(
-      JSON.stringify({
-        injectSteps: [
-          {
-            systemMessage: {
-              systemMessage: msg
-            }
-          }
-        ]
-      }) + "\n"
-    );
+    inject(msg);
+    emit();
   } catch {
     process.stdout.write("{}\n");
   }

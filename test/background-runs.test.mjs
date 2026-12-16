@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mkTmp, rmTmp, sleep } from "./helpers.mjs";
 import { OrchestratorStore } from "../lib/store.mjs";
-import { BackgroundRunManager } from "../lib/background-runs.mjs";
+import { BackgroundRunManager, readUncollectedRuns } from "../lib/background-runs.mjs";
 import {
   dispatchWorkerTaskBackground,
   dispatchGenerateBackground
@@ -311,6 +311,7 @@ test("MCP server e2e: worker_execute(background:true) + worker_wait works over s
   try {
     const toolsRes = await rpc(1, "tools/list", {});
     const toolNames = (toolsRes.result?.tools || []).map((t) => t.name);
+    assert.ok(toolNames.includes("worker_cancel"));
     assert.ok(toolNames.includes("worker_wait"), "tools/list should expose worker_wait");
 
     const d1 = await rpc(2, "tools/call", {
@@ -343,6 +344,97 @@ test("MCP server e2e: worker_execute(background:true) + worker_wait works over s
   } finally {
     try { child.kill(); } catch {}
     await mock.close();
+    rmTmp(dir);
+  }
+});
+
+for (const kind of ["execute", "generate"]) {
+  test(`worker_cancel interrupts in-flight ${kind} HTTP without breaker failure`, { timeout: 10000 }, async () => {
+    const dir = mkTmp("eo-bg-abort-");
+    let onRequest, onClose;
+    const started = new Promise(resolve => { onRequest = resolve; });
+    const closed = new Promise(resolve => { onClose = resolve; });
+    const mock = await startMockServer((req, res) => {
+      const timer = setTimeout(() => res.end("too late"), 5000);
+      res.once("close", () => {
+        clearTimeout(timer);
+        onClose(res.writableEnded);
+      });
+      onRequest();
+    });
+    try {
+      const store = setupStoreWithMock(dir, mock.url);
+      let failures = 0;
+      store.recordFailure = () => { failures++; };
+      const bg = new BackgroundRunManager({ maxConcurrent: 1 });
+      const { runId } = kind === "generate"
+        ? dispatchGenerateBackground(store, bg, { prompt: "slow" })
+        : dispatchWorkerTaskBackground(store, bg, { task: "slow", cwd: dir, mode: "edit", allowedPaths: ["a.txt"] });
+      await started;
+      const start = Date.now();
+      const cancelled = bg.cancel(store, { runIds: [runId] });
+      assert.equal(cancelled.items[0].state, "cancelling");
+      const result = await bg.wait(store, { runId, timeoutSec: 1 });
+      assert.equal(result.results[0]?.status, "aborted");
+      assert.equal(await closed, false);
+      assert.ok(Date.now() - start < 1000);
+      assert.equal(store.getRun(runId).status, "aborted");
+      assert.notEqual(store.getProgressRunDetail(runId)?.status, "running");
+      assert.equal(store.isRunAborted(runId), false);
+      assert.equal(bg.getActiveCount(), 0);
+      assert.equal(failures, 0);
+    } finally {
+      await mock.close();
+      rmTmp(dir);
+    }
+  });
+}
+
+test("pending results survive restart, wait reports others and cancel clears finished reminders", async () => {
+  const dir = mkTmp("eo-bg-pending-");
+  try {
+    const pendingFile = path.join(dir, "bg-uncollected.json");
+    const bg = new BackgroundRunManager({ pendingFile });
+    await bg.register({ runId: "first", runner: () => ({ status: "completed" }) }).donePromise;
+    await bg.register({ runId: "second", runner: () => { throw new Error("failed"); } }).donePromise;
+    assert.equal(readUncollectedRuns(pendingFile).length, 2);
+    const waited = await bg.wait(null, { runId: "first" });
+    const other = readUncollectedRuns(pendingFile);
+    assert.deepEqual(other.map(r => r.runId), ["second"]);
+    assert.deepEqual(waited.uncollectedCompletedRuns, other);
+    const restarted = new BackgroundRunManager({ pendingFile });
+    assert.deepEqual(restarted.listUncollected(), other);
+    const disk = { getRun: id => id === "second" ? { status: "failed" } : null };
+    const cancelled = restarted.cancel(disk, { runIds: ["second", "unknown"] });
+    assert.equal(cancelled.alreadyFinishedCount, 1);
+    assert.equal(cancelled.missingCount, 1);
+    assert.deepEqual(readUncollectedRuns(pendingFile), []);
+    assert.deepEqual(bg.listUncollected(), []);
+  } finally {
+    rmTmp(dir);
+  }
+});
+
+test("PreInvocation reminds native models only while completed runs are uncollected", async () => {
+  const dir = mkTmp("eo-bg-hook-");
+  try {
+    const bg = new BackgroundRunManager({ pendingFile: path.join(dir, "bg-uncollected.json") });
+    const runId = "hook-pending-job";
+    await bg.register({ runId, runner: () => ({ status: "completed" }) }).donePromise;
+    const invoke = () => {
+      const child = spawnSync(process.execPath, [path.resolve(__dirname, "../hooks/pre-invocation.mjs")], {
+        env: { ...process.env, EXTERNAL_ORCHESTRATOR_DATA_DIR: dir },
+        input: JSON.stringify({ modelName: "auto" }), encoding: "utf8", timeout: 5000
+      });
+      assert.equal(child.status, 0, child.stderr);
+      return JSON.parse(child.stdout);
+    };
+    const { injectSteps } = invoke();
+    assert.equal(injectSteps.length, 1);
+    assert.ok(injectSteps[0].systemMessage.systemMessage.includes(runId));
+    assert.equal(bg.cancel(null, { runId }).alreadyFinishedCount, 1);
+    assert.deepEqual(invoke(), {});
+  } finally {
     rmTmp(dir);
   }
 });

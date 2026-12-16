@@ -35,7 +35,9 @@ function readPluginVersion() {
 }
 const PLUGIN_VERSION = readPluginVersion();
 const store = new OrchestratorStore();
-const bgRuns = new BackgroundRunManager();
+const bgRuns = new BackgroundRunManager({
+  pendingFile: path.join(store.dataDir, "bg-uncollected.json")
+});
 
 const TOOLS = [
   {
@@ -102,6 +104,19 @@ const TOOLS = [
     },
     _meta: {
       ui: { resourceUri: RUN_CARD_URI }
+    }
+  },
+  {
+    name: "worker_cancel",
+    description: "主动中止后台派单，或清理已完成但不再需要收取的提醒。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runIds: { type: "array", items: { type: "string" }, minItems: 1 },
+        reason: { type: "string" }
+      },
+      required: ["runIds"],
+      additionalProperties: false
     }
   },
   {
@@ -214,6 +229,8 @@ async function dispatchTool(name, args = {}) {
         return dispatchGenerateBackground(store, bgRuns, { ...args, ignoreMasterSwitch: false });
       }
       return await generateOnce(store, { ...args, ignoreMasterSwitch: false });
+    case "worker_cancel":
+      return bgRuns.cancel(store, args);
     case "worker_wait":
       return await bgRuns.wait(store, args);
     case "worker_test_provider":
@@ -312,6 +329,10 @@ async function handleLine(line) {
         const toolArgs = params?.arguments || {};
         try {
           const result = await dispatchTool(toolName, toolArgs);
+          if (["worker_execute", "worker_generate", "worker_list_models"].includes(toolName)) {
+            const pending = bgRuns.listUncollected();
+            if (pending.length) result.uncollectedCompletedRuns = pending;
+          }
           sendResponse(id, {
             content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
             structuredContent: result,
