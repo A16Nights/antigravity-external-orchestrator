@@ -28,18 +28,11 @@
 
 A zero-dependency multi-provider external model orchestrator for **Google Antigravity**. Built strictly on official Antigravity extension primitives (**MCP Server + Sidecar Web UI + MCP App inline progress cards + Skill + Rule + Lifecycle Hook**) without touching `app.asar`.
 
-> [!IMPORTANT]
-> **Note on Antigravity's Built-in 3-Minute (`180s`) MCP Tool Timeout**:
-> Google Antigravity's host `language_server` (on Windows: `resources/bin/language_server.exe`) enforces a hardcoded **3-minute (`3m0s` / `180s`) timeout** per MCP tool call (failing with `MCP tool call to server ... timed out after 3m0s`).
+> [!TIP]
+> **Native Zero-Patch Bypass for Antigravity's 3-Minute MCP Timeout + Parallel Primary Work (v1.8.0+ Recommended)**:
+> Google Antigravity's host `language_server` enforces a **3-minute (`180s`) timeout** per synchronous MCP tool call. Simply pass **`background: true`** to `worker_execute` / `worker_generate` to dispatch one or multiple non-overlapping external workers in milliseconds, immediately freeing the primary agent to keep working in parallel, then collect results incrementally with **`worker_wait(runIds, mode: "any" | "all", timeoutSec)`**—zero host patches required and immune to the 3-minute cutoff.
 >
-> - **Impact**: Multi-file refactors, large code generations, or `worker_execute` runs paired with `verifyCommand` auto-fix rounds can easily exceed 3 minutes. Once the official timer expires, Antigravity aborts the MCP call with a timeout error—even while the external worker is still running in the background (which can also collide with immediate retries).
-> - **Three ways to handle it**:
->   1. **Without modifying Antigravity**: Break large tasks into smaller chunks that finish within 2–3 minutes, keep `maxSteps` moderate, and chain follow-ups with `resumeRunId`.
->   2. **Rule / memory fallback (not recommended as primary)**: Instruct the agent in `AGENTS.md` or long-term memory to inspect `worker_history` after a 3-minute timeout before retrying. **Drawbacks**: the host still hard-cuts at 3 minutes (costing extra turns to poll status, wait for finish, and re-read edits), the standing rule consumes context every turn and can trigger false-positive checks on unrelated stalls, and it does not let long multi-step runs complete in one shot.
->   3. **Recommended — use our bundled optional 10-minute patch (zero-intrusion by default)**: This repo includes a cross-version adaptive patcher and one-click scripts under [`patches/`](./patches/) (Windows x64 `language_server.exe`, patches only 16 bytes in place with automatic `.bak-mcp-timeout` backup, and aborts safely if the unique signature does not match):
->      - **Apply (10 min / `600s`)**: Completely quit Antigravity, then double-click [`patches/apply-mcp-timeout-10m.bat`](./patches/apply-mcp-timeout-10m.bat) (or run `node patches/patch-mcp-timeout.cjs --apply --timeout 600`; supports `60`–`3600` seconds).
->      - **Restore official 3 min**: Quit Antigravity and double-click [`patches/restore-mcp-timeout-3m.bat`](./patches/restore-mcp-timeout-3m.bat) to restore the official 3-minute timeout.
->      - **💡 Shared patch**: **External Orchestrator** and **[Azure Lens](https://github.com/A16Nights/antigravity-azure-lens)** share the exact same host patch—**if you use both plugins, you only need to apply it once from either repo** (it takes effect for both plugins and all other MCP servers). Re-run once after Antigravity updates overwrite `language_server.exe`.
+> If you prefer long-running synchronous MCP calls, the optional 10-minute host patch under [`patches/`](./patches/) remains available (Windows x64, 16-byte in-place patch with `.bak-mcp-timeout` backup, shared with [Azure Lens](https://github.com/A16Nights/antigravity-azure-lens); apply via [`patches/apply-mcp-timeout-10m.bat`](./patches/apply-mcp-timeout-10m.bat) and restore via [`patches/restore-mcp-timeout-3m.bat`](./patches/restore-mcp-timeout-3m.bat)).
 
 <table>
 <tr>
@@ -233,8 +226,9 @@ Restart or reload Antigravity (`Ctrl+R`). The MCP tools, right-hand **External O
 | Tool | Description |
 | --- | --- |
 | `worker_list_models` | List configured external providers (keys masked), available models, all built-in/custom routing profiles, and live circuit-breaker states |
-| `worker_execute` | Delegate multi-step file read/edit/search or shell command tasks to a routing `profile` with live inline progress cards and change summaries |
-| `worker_generate` | Run fast single-turn text/code generation, summarization, translation, or analysis via a profile or model without touching local files |
+| `worker_execute` | Delegate multi-step file read/edit/search or shell command tasks to a routing `profile`, supporting `background: true` parallel dispatch, live inline progress cards, and optional reasoning effort |
+| `worker_wait` | Wait for and collect one or more `background: true` worker runs (`mode: "any" \| "all"`); non-throwing timeout returns completed results plus live progress of still-running jobs |
+| `worker_generate` | Run fast single-turn text/code generation, summarization, translation, or analysis via a profile or model without touching local files (supports `background: true` and optional reasoning effort) |
 | `worker_test_provider` | Test connectivity, protocol compatibility, and response latency for a configured provider |
 | `worker_history` | List recent worker executions (including profile labels, duration, tokens) or inspect full step-by-step tool traces by `runId` |
 

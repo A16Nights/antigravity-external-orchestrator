@@ -7,6 +7,9 @@
         "worker_execute": {
           "eager": true
         },
+        "worker_wait": {
+          "eager": true
+        },
         "worker_generate": {
           "eager": true
         },

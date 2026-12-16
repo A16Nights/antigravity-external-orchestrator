@@ -5,7 +5,13 @@ import { fileURLToPath } from "node:url";
 import readline from "node:readline";
 import { OrchestratorStore } from "./lib/store.mjs";
 import { testProvider } from "./lib/llm-client.mjs";
-import { executeWorkerTask, generateOnce } from "./lib/executor.mjs";
+import {
+  executeWorkerTask,
+  generateOnce,
+  dispatchWorkerTaskBackground,
+  dispatchGenerateBackground
+} from "./lib/executor.mjs";
+import { BackgroundRunManager } from "./lib/background-runs.mjs";
 import {
   RUN_CARD_URI,
   buildInlineRunCardHtml
@@ -29,6 +35,7 @@ function readPluginVersion() {
 }
 const PLUGIN_VERSION = readPluginVersion();
 const store = new OrchestratorStore();
+const bgRuns = new BackgroundRunManager();
 
 const TOOLS = [
   {
@@ -63,7 +70,8 @@ const TOOLS = [
         resumeRunId: { type: "string", description: "可选：传入近期派单的 runId（默认 15 分钟内有效）无缝续聊并保留上下文与缓存；严格继承原权限与写域，禁止提权" },
         allowedPaths: { type: "array", items: { type: "string" }, description: "可选：相对 cwd 的写域白名单 Glob（如 ['src/auth/**', 'tests/auth.test.js']），仅限制写操作、不限制读取" },
         verifyCommand: { type: "string", description: "可选：执行后自检门禁命令（如 'node --check index.js' 或 'npm test'），改完文件后由沙箱自动执行，失败则喂回报错让外部模型自修" },
-        maxFixRounds: { type: "number", description: "可选：配合 verifyCommand 使用的最大自动修复轮次（默认 1，上限 3）" }
+        maxFixRounds: { type: "number", description: "可选：配合 verifyCommand 使用的最大自动修复轮次（默认 1，上限 3）" },
+        background: { type: "boolean", description: "可选：设为 true 时在后台异步启动执行手并立即返回 runId（毫秒返回，不阻塞主脑；可同轮并发派发多个独立子代理，并彻底规避 3 分钟 MCP 超时）。派发后主脑可立即继续工作，稍后用 worker_wait 回收结果。默认 false（同步等待）。" }
       }
     },
     _meta: {
@@ -88,11 +96,40 @@ const TOOLS = [
           description: "可选思考档位（默认 default 不覆盖，跟随角色/模型配置；可选 none / minimal / low / medium / high / xhigh）"
         },
         temperature: { type: "number", description: "可选温度参数" },
-        maxTokens: { type: "number", description: "可选最大输出 token 数" }
+        maxTokens: { type: "number", description: "可选最大输出 token 数" },
+        background: { type: "boolean", description: "可选：设为 true 时在后台异步启动并立即返回 runId，可与其他任务并发执行，稍后用 worker_wait 回收结果。默认 false。" }
       }
     },
     _meta: {
       ui: { resourceUri: RUN_CARD_URI }
+    }
+  },
+  {
+    name: "worker_wait",
+    description: "等待并回收一个或多个后台派发任务（background: true）的执行结果。支持 mode='any'（任一完成即返回先验收）或 mode='all'（全部完成返回）；超时不报错，直接返回已完成结果与仍在跑任务的实时步数与进度。",
+    inputSchema: {
+      type: "object",
+      required: ["runIds"],
+      properties: {
+        runIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "需要等待或查询的后台任务 runId 列表（可传 1 个或多个）"
+        },
+        mode: {
+          type: "string",
+          enum: ["all", "any"],
+          description: "等待策略：all=等全部结束或超时（默认）；any=任意一个完成即刻返回，便于流式验收"
+        },
+        timeoutSec: {
+          type: "number",
+          description: "本次最多等待秒数（默认 30，范围 0~120，0 表示立即返回当前快照不阻塞）；超时不报错"
+        },
+        includeTrace: {
+          type: "boolean",
+          description: "可选：是否在结果中包含完整工具调用轨迹 trace（默认 false 以节省上下文）"
+        }
+      }
     }
   },
   {
@@ -162,14 +199,23 @@ async function dispatchTool(name, args = {}) {
               notice: "苍蓝协奏台总开关当前已关闭（休眠模式），外部执行手派单已暂停，请由主脑直接完成当前任务。"
             }),
         breakerStates: store.getBreakerStates(),
+        activeBackgroundRuns: bgRuns.listActive(),
         configPath: store.configPath,
         sidecarLink: "[苍蓝协奏台](sidecar://external-orchestrator/console/)"
       };
     }
     case "worker_execute":
+      if (args.background === true) {
+        return dispatchWorkerTaskBackground(store, bgRuns, { ...args, ignoreMasterSwitch: false });
+      }
       return await executeWorkerTask(store, { ...args, ignoreMasterSwitch: false });
     case "worker_generate":
+      if (args.background === true) {
+        return dispatchGenerateBackground(store, bgRuns, { ...args, ignoreMasterSwitch: false });
+      }
       return await generateOnce(store, { ...args, ignoreMasterSwitch: false });
+    case "worker_wait":
+      return await bgRuns.wait(store, args);
     case "worker_test_provider":
       return await testProvider(store, args.provider, args.model);
     case "worker_history":
