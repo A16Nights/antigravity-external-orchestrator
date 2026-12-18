@@ -1350,12 +1350,39 @@
       return opts;
     }
 
-    async function refreshAll() {
-      state = await api("/api/state");
-      renderAll();
+    function isUserInteractingForAutoRefresh() {
+      if (document.hidden || document.querySelector(".modal-backdrop:not(.hidden), .az-confirm-mask")) return true;
+      const el = document.activeElement;
+      return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
     }
 
-    function renderAll() {
+    let _autoRefreshBusy = false;
+    async function autoRefresh() {
+      if (_autoRefreshBusy || isUserInteractingForAutoRefresh()) return;
+      _autoRefreshBusy = true;
+      try {
+        await refreshAll({ silent: true });
+      } catch {
+        // 静默失败，下一轮重试。
+      } finally {
+        _autoRefreshBusy = false;
+      }
+    }
+
+    setInterval(autoRefresh, 5000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) autoRefresh();
+    });
+
+    async function refreshAll({ silent = false } = {}) {
+      const next = await api("/api/state");
+      // 请求期间可能已开始编辑，回写前再次检查。
+      if (silent && isUserInteractingForAutoRefresh()) return;
+      state = next;
+      renderAll({ silent });
+    }
+
+    function renderAll({ silent = false } = {}) {
       const providers = state.config.providers || [];
       const activeCount = providers.filter((p) => p.enabled && (p.hasApiKey || /127\.0\.0\.1|localhost/.test(p.baseUrl))).length;
       const masterOn = state.config?.worker?.enabled !== false;
@@ -1369,12 +1396,13 @@
       }
 
       renderMasterSwitch();
-      renderPresetButtons();
+      if (!silent) renderPresetButtons();
       renderProviders();
-      renderRouting();
+      if (silent) renderBreakerStatus();
+      else renderRouting();
       renderRuns();
       renderArchivedRuns();
-      renderPlaygroundSelectors();
+      if (!silent) renderPlaygroundSelectors();
     }
 
     function renderPresetButtons() {
@@ -1902,6 +1930,21 @@
       });
     }
 
+    function renderBreakerStatus() {
+      const brBox = document.getElementById("breaker-status-box");
+      const entries = Object.entries(state.breakerStates || {});
+      if (!entries.length) {
+        brBox.innerHTML = '<span class="badge ok">所有渠道健康，暂无失败或熔断记录</span>';
+      } else {
+        brBox.innerHTML = entries.map(([pid, st]) => `
+          <div class="fb-item" style="margin-bottom:4px;">
+            <span><strong>${escapeHtml(pid)}</strong> · 连续失败 ${st.consecutiveFailures} 次 ${st.isOpen ? `(冷却剩余 ${st.remainingSec}s)` : ""}</span>
+            <button type="button" class="btn sm" onclick="resetBreakers('${escapeHtml(pid)}')">重置</button>
+          </div>
+        `).join("");
+      }
+    }
+
     function renderRouting() {
       const routing = state.config.routing || { defaultProfile: "default", profiles: {} };
       const defSel = document.getElementById("default-profile-select");
@@ -2016,18 +2059,7 @@
       document.getElementById("cb-threshold").value = cb.failureThreshold ?? 3;
       document.getElementById("cb-cooldown").value = cb.cooldownSec ?? 60;
 
-      const brBox = document.getElementById("breaker-status-box");
-      const entries = Object.entries(state.breakerStates || {});
-      if (!entries.length) {
-        brBox.innerHTML = '<span class="badge ok">所有渠道健康，暂无失败或熔断记录</span>';
-      } else {
-        brBox.innerHTML = entries.map(([pid, st]) => `
-          <div class="fb-item" style="margin-bottom:4px;">
-            <span><strong>${escapeHtml(pid)}</strong> · 连续失败 ${st.consecutiveFailures} 次 ${st.isOpen ? `(冷却剩余 ${st.remainingSec}s)` : ""}</span>
-            <button type="button" class="btn sm" onclick="resetBreakers('${escapeHtml(pid)}')">重置</button>
-          </div>
-        `).join("");
-      }
+      renderBreakerStatus();
 
       const wk = state.config.worker || {};
       document.getElementById("wk-mode").value = wk.defaultMode || "edit";
