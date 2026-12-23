@@ -1,8 +1,8 @@
 {
   "name": "external-orchestrator",
   "displayName": "苍蓝协奏台——外部模型调度与省流",
-  "version": "1.9.1",
-  "description": "苍蓝协奏台（External Orchestrator）：由 Antigravity 主脑规划与验收，委派外部模型执行文件读写、终端命令与文本生成。支持后台并发派单、worker_wait 增量收割、worker_cancel 主动取消止损与 PreInvocation 未收割后台任务自动提醒，提供写域锁定、自检与回滚、容灾断路器、实时监控和省流账本。",
+  "version": "1.9.2",
+  "description": "苍蓝协奏台（External Orchestrator）：由 Antigravity 主脑规划与验收，委派外部模型执行文件读写、终端命令与文本生成。全量后台异步并发派单（移除旧同步阻塞等待）、worker_wait 增量收割、worker_cancel 主动取消止损与 PreInvocation 未收割后台任务自动提醒，提供写域锁定、自检与回滚、容灾断路器、实时监控和省流账本。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "列出当前已配置的外部执行手模型渠道与路由状态",

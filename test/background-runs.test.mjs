@@ -310,13 +310,19 @@ test("MCP server e2e: worker_execute(background:true) + worker_wait works over s
 
   try {
     const toolsRes = await rpc(1, "tools/list", {});
-    const toolNames = (toolsRes.result?.tools || []).map((t) => t.name);
+    const toolsList = toolsRes.result?.tools || [];
+    const toolNames = toolsList.map((t) => t.name);
     assert.ok(toolNames.includes("worker_cancel"));
     assert.ok(toolNames.includes("worker_wait"), "tools/list should expose worker_wait");
+    const execSchema = toolsList.find((t) => t.name === "worker_execute")?.inputSchema?.properties || {};
+    const genSchema = toolsList.find((t) => t.name === "worker_generate")?.inputSchema?.properties || {};
+    assert.equal("background" in execSchema, false, "worker_execute should no longer expose legacy sync background switch");
+    assert.equal("background" in genSchema, false, "worker_generate should no longer expose legacy sync background switch");
 
+    // 不传 background 时默认且始终走后台异步
     const d1 = await rpc(2, "tools/call", {
       name: "worker_execute",
-      arguments: { task: "task 1", cwd: dir, mode: "readonly", background: true }
+      arguments: { task: "task 1", cwd: dir, mode: "readonly" }
     });
     assert.equal(d1.result?.isError, false);
     const p1 = d1.result.structuredContent;
@@ -324,23 +330,37 @@ test("MCP server e2e: worker_execute(background:true) + worker_wait works over s
     assert.equal(p1.status, "running");
     assert.ok(p1.runId);
 
+    // 即使旧调用方显式传 background: false，也强制走后台异步不阻塞
     const d2 = await rpc(3, "tools/call", {
       name: "worker_execute",
-      arguments: { task: "task 2", cwd: dir, mode: "readonly", background: true }
+      arguments: { task: "task 2", cwd: dir, mode: "readonly", background: false }
     });
     const p2 = d2.result.structuredContent;
     assert.equal(p2.background, true);
+    assert.equal(p2.status, "running");
 
-    const waited = await rpc(4, "tools/call", {
+    // worker_generate 同样默认且始终走后台异步
+    const d3 = await rpc(4, "tools/call", {
+      name: "worker_generate",
+      arguments: { prompt: "hello async generate", background: false }
+    });
+    assert.equal(d3.result?.isError, false);
+    const p3 = d3.result.structuredContent;
+    assert.equal(p3.background, true);
+    assert.equal(p3.status, "running");
+    assert.ok(p3.runId);
+
+    const waited = await rpc(5, "tools/call", {
       name: "worker_wait",
-      arguments: { runIds: [p1.runId, p2.runId], mode: "all", timeoutSec: 10 }
+      arguments: { runIds: [p1.runId, p2.runId, p3.runId], mode: "all", timeoutSec: 10 }
     });
     assert.equal(waited.result?.isError, false);
     const wData = waited.result.structuredContent;
     assert.equal(wData.done, true);
-    assert.equal(wData.completedCount, 2);
+    assert.equal(wData.completedCount, 3);
     assert.equal(wData.results[0].summary, "mcp-bg-finished");
     assert.equal(wData.results[1].summary, "mcp-bg-finished");
+    assert.equal(wData.results[2].text, "mcp-bg-finished");
   } finally {
     try { child.kill(); } catch {}
     await mock.close();

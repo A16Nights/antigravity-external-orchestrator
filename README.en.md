@@ -29,11 +29,11 @@
 A zero-dependency multi-provider external model orchestrator for **Google Antigravity**. Built strictly on official Antigravity extension primitives (**MCP Server + Sidecar Web UI + MCP App inline progress cards + Skill + Rule + Lifecycle Hook**) without touching `app.asar`.
 
 > [!TIP]
-> **New in v1.9.0: cancellation and automatic reminders for parallel background workers.** `worker_cancel(runIds)` aborts in-flight requests, and `PreInvocation` reminds the primary agent to collect outstanding results.
+> **New in v1.9.2: always-async background dispatch—legacy synchronous blocking wait removed.** Both `worker_execute` and `worker_generate` now always return a `runId` in milliseconds without stalling the primary agent timer, paired with `worker_wait`, `worker_cancel`, and `PreInvocation` uncollected-run reminders.
 >
-> Google Antigravity's host `language_server` enforces a **3-minute (`180s`) timeout** per synchronous MCP tool call. Simply pass **`background: true`** to `worker_execute` / `worker_generate` to dispatch one or multiple non-overlapping external workers in milliseconds, immediately freeing the primary agent to keep working in parallel, then collect results incrementally with **`worker_wait(runIds, mode: "any" | "all", timeoutSec)`**—zero host patches required and immune to the 3-minute cutoff.
+> Google Antigravity's host `language_server` enforces a **3-minute (`180s`) timeout** per synchronous MCP tool call. With always-async dispatch, External Orchestrator needs **zero host patches** and is completely immune to the 3-minute cutoff. The optional 10-minute host patch under [`patches/`](./patches/) remains available if you want to extend timeouts for other synchronous MCP servers (Windows x64, 16-byte in-place patch with `.bak-mcp-timeout` backup, shared with [Azure Lens](https://github.com/A16Nights/antigravity-azure-lens); apply via [`patches/apply-mcp-timeout-10m.bat`](./patches/apply-mcp-timeout-10m.bat) and restore via [`patches/restore-mcp-timeout-3m.bat`](./patches/restore-mcp-timeout-3m.bat)).
 >
-> If you prefer long-running synchronous MCP calls, the optional 10-minute host patch under [`patches/`](./patches/) remains available (Windows x64, 16-byte in-place patch with `.bak-mcp-timeout` backup, shared with [Azure Lens](https://github.com/A16Nights/antigravity-azure-lens); apply via [`patches/apply-mcp-timeout-10m.bat`](./patches/apply-mcp-timeout-10m.bat) and restore via [`patches/restore-mcp-timeout-3m.bat`](./patches/restore-mcp-timeout-3m.bat)).
+
 
 <table>
 <tr>
@@ -227,10 +227,10 @@ Restart or reload Antigravity (`Ctrl+R`). The MCP tools, right-hand **External O
 | Tool | Description |
 | --- | --- |
 | `worker_list_models` | List configured external providers (keys masked), available models, all built-in/custom routing profiles, and live circuit-breaker states |
-| `worker_execute` | Delegate multi-step file read/edit/search or shell command tasks to a routing `profile`, supporting `background: true` parallel dispatch, live inline progress cards, and optional reasoning effort |
-| `worker_wait` | Wait for and collect one or more `background: true` worker runs (`mode: "any" \| "all"`); non-throwing timeout returns completed results plus live progress of still-running jobs |
+| `worker_execute` | Delegate multi-step file read/edit/search or shell command tasks to a routing `profile`; always dispatches asynchronously in milliseconds returning a `runId`, with parallel workers, live inline progress cards, and optional reasoning effort |
+| `worker_wait` | Wait for and collect one or more background worker runs (`mode: "any" \| "all"`); non-throwing timeout returns completed results plus live progress of still-running jobs |
 | `worker_cancel` | Actively cancel one or more running/uncollected background runs (aborts in-flight HTTP requests via `AbortController` without tripping provider circuit breakers, releasing write locks and concurrency slots) |
-| `worker_generate` | Run fast single-turn text/code generation, summarization, translation, or analysis via a profile or model without touching local files (supports `background: true` and optional reasoning effort) |
+| `worker_generate` | Run fast single-turn text/code generation, summarization, translation, or analysis via a profile or model without touching local files; always dispatches asynchronously returning a `runId` with optional reasoning effort |
 | `worker_test_provider` | Test connectivity, protocol compatibility, and response latency for a configured provider |
 | `worker_history` | List recent worker executions (including profile labels, duration, tokens) or inspect full step-by-step tool traces by `runId` |
 

@@ -6,8 +6,6 @@ import readline from "node:readline";
 import { OrchestratorStore } from "./lib/store.mjs";
 import { testProvider } from "./lib/llm-client.mjs";
 import {
-  executeWorkerTask,
-  generateOnce,
   dispatchWorkerTaskBackground,
   dispatchGenerateBackground
 } from "./lib/executor.mjs";
@@ -28,9 +26,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function readPluginVersion() {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "plugin.json"), "utf8"));
-    return String(raw?.version || "1.8.0");
+    return String(raw?.version || "1.9.2");
   } catch {
-    return "1.8.0";
+    return "1.9.2";
   }
 }
 const PLUGIN_VERSION = readPluginVersion();
@@ -50,7 +48,7 @@ const TOOLS = [
   },
   {
     name: "worker_execute",
-    description: "将多步代码编写、文件阅读/修改、文本批处理或命令检查任务委派给外部执行手模型（如 DeepSeek / OpenAI 兼容渠道），自动完成多步工具调用并返回改动摘要。反委派边界：单文件 15 行以内的极小微调、强依赖当前对话隐式上下文的修改、或一步即可直接回答的小问题请由主规划手直接完成，勿过度外派。",
+    description: "将多步代码编写、文件阅读/修改、文本批处理或命令检查任务委派给外部执行手模型（如 DeepSeek / OpenAI 兼容渠道），始终以非阻塞后台模式毫秒级启动并返回 runId（可同轮并发多单、不阻塞主脑计时器、彻底规避 3 分钟 MCP 超时），随后用 worker_wait 增量回收结果或用 worker_cancel 主动中止。反委派边界：单文件 15 行以内的极小微调、强依赖当前对话隐式上下文的修改、或一步即可直接回答的小问题请由主规划手直接完成，勿过度外派。",
     inputSchema: {
       type: "object",
       required: ["task", "cwd"],
@@ -72,8 +70,7 @@ const TOOLS = [
         resumeRunId: { type: "string", description: "可选：传入近期派单的 runId（默认 15 分钟内有效）无缝续聊并保留上下文与缓存；严格继承原权限与写域，禁止提权" },
         allowedPaths: { type: "array", items: { type: "string" }, description: "可选：相对 cwd 的写域白名单 Glob（如 ['src/auth/**', 'tests/auth.test.js']），仅限制写操作、不限制读取" },
         verifyCommand: { type: "string", description: "可选：执行后自检门禁命令（如 'node --check index.js' 或 'npm test'），改完文件后由沙箱自动执行，失败则喂回报错让外部模型自修" },
-        maxFixRounds: { type: "number", description: "可选：配合 verifyCommand 使用的最大自动修复轮次（默认 1，上限 3）" },
-        background: { type: "boolean", description: "可选：设为 true 时在后台异步启动执行手并立即返回 runId（毫秒返回，不阻塞主脑；可同轮并发派发多个独立子代理，并彻底规避 3 分钟 MCP 超时）。派发后主脑可立即继续工作，稍后用 worker_wait 回收结果。默认 false（同步等待）。" }
+        maxFixRounds: { type: "number", description: "可选：配合 verifyCommand 使用的最大自动修复轮次（默认 1，上限 3）" }
       }
     },
     _meta: {
@@ -82,7 +79,7 @@ const TOOLS = [
   },
   {
     name: "worker_generate",
-    description: "使用外部模型执行单轮快速文本/代码生成、总结、翻译或分析（不读写本地文件系统）。",
+    description: "使用外部模型执行单轮快速文本/代码生成、总结、翻译或分析（不读写本地文件系统）。始终以非阻塞后台模式毫秒级启动并返回 runId，可同轮并发多单，随后用 worker_wait 回收结果或用 worker_cancel 取消。",
     inputSchema: {
       type: "object",
       required: ["prompt"],
@@ -98,8 +95,7 @@ const TOOLS = [
           description: "可选思考档位（默认 default 不覆盖，跟随角色/模型配置；可选 none / minimal / low / medium / high / xhigh）"
         },
         temperature: { type: "number", description: "可选温度参数" },
-        maxTokens: { type: "number", description: "可选最大输出 token 数" },
-        background: { type: "boolean", description: "可选：设为 true 时在后台异步启动并立即返回 runId，可与其他任务并发执行，稍后用 worker_wait 回收结果。默认 false。" }
+        maxTokens: { type: "number", description: "可选最大输出 token 数" }
       }
     },
     _meta: {
@@ -220,15 +216,9 @@ async function dispatchTool(name, args = {}) {
       };
     }
     case "worker_execute":
-      if (args.background === true) {
-        return dispatchWorkerTaskBackground(store, bgRuns, { ...args, ignoreMasterSwitch: false });
-      }
-      return await executeWorkerTask(store, { ...args, ignoreMasterSwitch: false });
+      return dispatchWorkerTaskBackground(store, bgRuns, { ...args, ignoreMasterSwitch: false });
     case "worker_generate":
-      if (args.background === true) {
-        return dispatchGenerateBackground(store, bgRuns, { ...args, ignoreMasterSwitch: false });
-      }
-      return await generateOnce(store, { ...args, ignoreMasterSwitch: false });
+      return dispatchGenerateBackground(store, bgRuns, { ...args, ignoreMasterSwitch: false });
     case "worker_cancel":
       return bgRuns.cancel(store, args);
     case "worker_wait":
