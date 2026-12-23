@@ -6,6 +6,9 @@ import { OrchestratorStore } from "../lib/store.mjs";
 import {
   normalizeReasoningEffort,
   normalizeModelReasoningEffortMap,
+  extractUpstreamModelReasoning,
+  normalizeUpstreamModelReasoningMap,
+  fetchProviderModelsWithMeta,
   resolveEffectiveReasoningEffort,
   applyOpenAIReasoningEffort,
   applyAnthropicReasoningEffort,
@@ -517,6 +520,66 @@ test("e2e: wrap-up call omits reasoning_effort even when model/profile is xhigh;
     });
     assert.equal(saved.defaultReasoningEffort, "low");
     assert.deepEqual(saved.modelReasoningEffort, { "m-loop": "xhigh", "gpt-5-alias": "high" });
+  } finally {
+    await mock.close();
+    removeTempDir(dir);
+  }
+});
+
+test("upstream reasoning metadata: extraction, normalization, store persistence, and /models fetch", async () => {
+  assert.deepEqual(
+    extractUpstreamModelReasoning({
+      id: "m-a",
+      supported_reasoning_efforts: ["low", "medium", "high", "invalid", "low"],
+      default_reasoning_effort: "medium"
+    }),
+    { efforts: ["low", "medium", "high"], defaultEffort: "medium" }
+  );
+  assert.deepEqual(
+    extractUpstreamModelReasoning({
+      id: "m-b",
+      reasoning: { efforts: [{ effort: "minimal" }, { effort: "xhigh" }], default_effort: "xhigh" }
+    }),
+    { efforts: ["minimal", "xhigh"], defaultEffort: "xhigh" }
+  );
+  assert.equal(extractUpstreamModelReasoning({ id: "m-plain", object: "model", owned_by: "openai" }), null);
+
+  const dirtyUpstream = JSON.parse('{"__proto__":{"efforts":["high"]},"m-a":{"efforts":["low","high"],"defaultEffort":"low"}}');
+  const cleaned = normalizeUpstreamModelReasoningMap(dirtyUpstream, ["m-a"]);
+  assert.deepEqual(cleaned, { "m-a": { efforts: ["low", "high"], defaultEffort: "low" } });
+  assert.equal(Object.hasOwn(cleaned, "__proto__"), false);
+
+  const dir = makeTempDir("eo-upstream-effort-");
+  const mock = await startMockServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({
+      data: [
+        { id: "m-up", supported_reasoning_efforts: ["low", "high"], default_reasoning_effort: "high" },
+        { id: "m-plain", object: "model" }
+      ]
+    }));
+  });
+  try {
+    const fetched = await fetchProviderModelsWithMeta({ protocol: "openai", baseUrl: mock.url, apiKey: "sk-test" });
+    assert.deepEqual(fetched.models, ["m-up", "m-plain"]);
+    assert.deepEqual(fetched.upstreamModelReasoning, {
+      "m-up": { efforts: ["low", "high"], defaultEffort: "high" }
+    });
+
+    const store = new OrchestratorStore(dir);
+    store.upsertProvider({
+      id: "up-hub",
+      name: "UpHub",
+      protocol: "openai",
+      baseUrl: mock.url,
+      apiKey: "sk-test",
+      models: fetched.models,
+      upstreamModelReasoning: fetched.upstreamModelReasoning
+    });
+    const reloaded = new OrchestratorStore(dir).getPublicConfig().providers.find((p) => p.id === "up-hub");
+    assert.deepEqual(reloaded.upstreamModelReasoning, {
+      "m-up": { efforts: ["low", "high"], defaultEffort: "high" }
+    });
   } finally {
     await mock.close();
     removeTempDir(dir);

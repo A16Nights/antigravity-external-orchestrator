@@ -316,6 +316,67 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .fb-item.is-primary {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .fb-rank-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--muted, #94a3b8);
+      flex-shrink: 0;
+    }
+    .fb-rank-badge.primary {
+      background: rgba(56, 189, 248, 0.2);
+      color: #38bdf8;
+    }
+    .fb-model-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fb-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .fb-effort-select {
+      width: auto;
+      min-width: 72px;
+      max-width: 92px;
+      padding: 2px 6px;
+      font-size: 11px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--panel);
+      color: var(--muted, #94a3b8);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .fb-effort-select.has-effort {
+      color: var(--accent, #7c9cff);
+      border-color: rgba(124, 156, 255, 0.55);
+      background: rgba(124, 156, 255, 0.1);
+    }
+    .fb-upstream-tag {
+      display: inline-flex;
+      align-items: center;
+      font-size: 10px;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 999px;
+      background: rgba(61, 220, 151, 0.14);
+      color: var(--ok, #3ddc97);
+      border: 1px solid rgba(61, 220, 151, 0.35);
+      flex-shrink: 0;
+    }
     .inline-row { display: flex; gap: 6px; align-items: center; }
     .inline-row > *:first-child { flex: 1; }
 
@@ -1920,14 +1981,55 @@
 
     function applyRoutingModelFilter(query) {
       routingFilterQuery = query || "";
-      document.querySelectorAll(".prof-primary").forEach((sel) => {
-        const cur = sel.value;
-        sel.innerHTML = buildModelSelectOptions(cur, routingFilterQuery);
-      });
       document.querySelectorAll(".fb-add-select").forEach((sel) => {
         const cur = sel.value;
         sel.innerHTML = buildModelSelectOptions(cur, routingFilterQuery);
       });
+    }
+
+    function buildUnifiedModelQueue(prof) {
+      const out = [];
+      const seen = new Set();
+      const pushUnique = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s || seen.has(s)) return;
+        seen.add(s);
+        out.push(s);
+      };
+      if (prof?.primary) pushUnique(prof.primary);
+      for (const fb of (Array.isArray(prof?.fallbacks) ? prof.fallbacks : [])) {
+        pushUnique(fb);
+      }
+      return out;
+    }
+
+    function parseModelSpecParts(spec) {
+      const s = String(spec || "").trim();
+      const idx = s.indexOf(":");
+      if (idx <= 0) return { providerId: "", model: s };
+      return { providerId: s.slice(0, idx), model: s.slice(idx + 1) };
+    }
+
+    function getModelOwnEffort(spec) {
+      const { providerId, model } = parseModelSpecParts(spec);
+      if (!providerId || !model) return "";
+      const prov = (state.config?.providers || []).find((p) => p.id === providerId);
+      if (!prov || !prov.modelReasoningEffort || typeof prov.modelReasoningEffort !== "object") return "";
+      return normalizeEffortUi(prov.modelReasoningEffort[model] || "");
+    }
+
+    function getModelUpstreamReasoning(spec) {
+      const { providerId, model } = parseModelSpecParts(spec);
+      if (!providerId || !model) return null;
+      const prov = (state.config?.providers || []).find((p) => p.id === providerId);
+      const meta = prov?.upstreamModelReasoning && typeof prov.upstreamModelReasoning === "object"
+        ? prov.upstreamModelReasoning[model]
+        : null;
+      if (!meta || typeof meta !== "object") return null;
+      const efforts = Array.isArray(meta.efforts) ? meta.efforts.map(normalizeEffortUi).filter(Boolean) : [];
+      const defaultEffort = normalizeEffortUi(meta.defaultEffort || "");
+      if (!efforts.length && !defaultEffort) return null;
+      return { efforts, defaultEffort };
     }
 
     function renderBreakerStatus() {
@@ -1964,7 +2066,7 @@
         const card = document.createElement("div");
         card.className = "card";
         card.dataset.profileKey = key;
-        const fallbacks = Array.isArray(prof.fallbacks) ? prof.fallbacks : [];
+        const unifiedModels = buildUnifiedModelQueue(prof);
         const isBuiltin = prof.builtin !== undefined ? Boolean(prof.builtin) : builtinKeys.has(key);
         const isDefault = key === routing.defaultProfile;
         card.innerHTML = `
@@ -1975,7 +2077,7 @@
               ${isDefault ? '<span class="badge ok">默认</span>' : ""}
               ${!isBuiltin ? '<span class="badge" style="background:rgba(56,189,248,0.14);color:#38bdf8;">自定义</span>' : ""}
               ${prof.defaultMode ? `<span class="badge neutral" title="角色默认权限模式">模式: ${escapeHtml(prof.defaultMode)}</span>` : ""}
-              <span class="badge prof-effort-badge${normalizeEffortUi(prof.reasoningEffort) ? "" : " hidden"}" data-profile-badge="${escapeHtml(key)}" style="background:rgba(124,156,255,0.16);color:var(--accent);" title="角色思考档位">思考: ${escapeHtml(formatEffortShortLabel(prof.reasoningEffort))}</span>
+              <span class="badge prof-effort-badge${normalizeEffortUi(prof.reasoningEffort) ? "" : " hidden"}" data-profile-badge="${escapeHtml(key)}" style="background:rgba(124,156,255,0.16);color:var(--accent);" title="角色统一思考覆盖（开启时会覆盖本角色内全部模型）">统一思考: ${escapeHtml(formatEffortShortLabel(prof.reasoningEffort))}</span>
               ${prof.systemPrompt ? '<span class="badge neutral" title="已配置角色专属 System Prompt">含专属指令</span>' : ""}
             </div>
             <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
@@ -1985,34 +2087,24 @@
           </h3>
           ${prof.description ? `<div class="hint" style="margin:-2px 0 8px 0;">${escapeHtml(prof.description)}</div>` : ""}
           <div class="field">
-            <label>首选模型 (Primary)</label>
-            <select class="prof-primary" data-profile="${escapeHtml(key)}">
-              ${buildModelSelectOptions(prof.primary || "", routingFilterQuery)}
-            </select>
-          </div>
-          <div class="field">
-            <label>思考档位 (Reasoning Effort)</label>
-            <select class="prof-effort" data-profile="${escapeHtml(key)}">
-              ${buildEffortSelectOptions(prof.reasoningEffort || "", "默认（跟随模型配置）")}
-            </select>
-          </div>
-          <div class="field" style="margin-bottom:0;">
-            <label>备用容灾链 (Fallback 顺序)</label>
+            <label>模型顺序队列（拖动排序 · 第 1 位自动为首选，右侧可单独调各模型思考）</label>
             <div class="fb-list" data-fb-list="${escapeHtml(key)}"></div>
             <div class="inline-row" style="margin-top:6px;">
               <select class="fb-add-select" data-profile="${escapeHtml(key)}">
                 ${buildModelSelectOptions("", routingFilterQuery)}
               </select>
-              <button type="button" class="btn sm" onclick="addFallback('${escapeHtml(key)}')">+ 添加备用</button>
+              <button type="button" class="btn sm" onclick="addFallback('${escapeHtml(key)}')">+ 添加模型</button>
             </div>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>统一思考档位覆盖（默认关闭，不控制单个模型）</label>
+            <select class="prof-effort" data-profile="${escapeHtml(key)}">
+              ${buildEffortSelectOptions(prof.reasoningEffort || "", "关闭（不控制，按各模型单独设置）")}
+            </select>
           </div>
         `;
         grid.appendChild(card);
         const keyEsc = cssEsc(key);
-        const primarySel = card.querySelector(`.prof-primary[data-profile="${keyEsc}"]`);
-        if (primarySel) {
-          primarySel.onchange = () => autoSaveRouting(`已保存 · ${prof.label || key} 首选模型`);
-        }
         const effortSel = card.querySelector(`.prof-effort[data-profile="${keyEsc}"]`);
         if (effortSel) {
           effortSel.onchange = () => {
@@ -2020,12 +2112,12 @@
             const effVal = normalizeEffortUi(effortSel.value);
             if (badgeEl) {
               badgeEl.classList.toggle("hidden", !effVal);
-              badgeEl.textContent = effVal ? `思考: ${formatEffortShortLabel(effVal)}` : "";
+              badgeEl.textContent = effVal ? `统一思考: ${formatEffortShortLabel(effVal)}` : "";
             }
-            autoSaveRouting(`已保存 · ${prof.label || key} 思考档位`);
+            autoSaveRouting(effVal ? `已保存 · ${prof.label || key} 统一思考覆盖：${formatEffortShortLabel(effVal)}` : `已保存 · ${prof.label || key} 已关闭统一思考覆盖`);
           };
         }
-        renderFallbackItems(key, fallbacks);
+        renderFallbackItems(key, unifiedModels);
       }
 
       if (!defSel._autoSaveBound) {
@@ -2080,44 +2172,111 @@
       }
     }
 
-    function formatModelSpecLabel(spec) {
+    function formatModelSpecLabel(spec, { showEffortTag = true } = {}) {
       const s = String(spec || "");
       const idx = s.indexOf(":");
       if (idx <= 0) return s;
       const pid = s.slice(0, idx);
       const model = s.slice(idx + 1);
       const prov = (state.config?.providers || []).find((p) => p.id === pid);
-      const eff = getProviderModelEffort(prov, model);
+      const eff = showEffortTag ? getProviderModelEffort(prov, model) : "";
       const effTag = eff ? ` [思考: ${formatEffortShortLabel(eff)}]` : "";
       return prov?.name ? `${prov.name} / ${model}${effTag}` : `${s}${effTag}`;
     }
 
     let _fbDragState = null;
 
-    function renderFallbackItems(profileKey, fallbacks) {
-      const box = document.querySelector(`[data-fb-list="${profileKey}"]`);
-      if (!box) return;
-      box.innerHTML = "";
-      box._fallbacks = [...fallbacks];
-      if (!fallbacks.length) {
-        box.innerHTML = '<span class="hint">暂无备用渠道，主模型失败时不会切换。</span>';
+    function buildInlineModelEffortOptions(currentEffort, upstreamMeta = null) {
+      const cur = normalizeEffortUi(currentEffort);
+      const labelMap = {
+        none: "关闭",
+        minimal: "极低",
+        low: "低",
+        medium: "中",
+        high: "高",
+        xhigh: "极高"
+      };
+      const defaultLabel = upstreamMeta?.defaultEffort
+        ? `默认(上游:${labelMap[upstreamMeta.defaultEffort] || upstreamMeta.defaultEffort})`
+        : "默认";
+      const baseList = upstreamMeta?.efforts?.length
+        ? [...upstreamMeta.efforts]
+        : ["none", "minimal", "low", "medium", "high", "xhigh"];
+      if (cur && !baseList.includes(cur)) {
+        baseList.push(cur);
+      }
+      const opts = [["", defaultLabel], ...baseList.map((v) => [v, labelMap[v] || v])];
+      return opts.map(([val, label]) =>
+        `<option value="${val}"${cur === val ? " selected" : ""}>${label}</option>`
+      ).join("");
+    }
+
+    async function updateRouteModelEffort(spec, nextEffort) {
+      const { providerId, model } = parseModelSpecParts(spec);
+      if (!providerId || !model) {
+        toast("模型标识格式不完整，无法保存独立思考档位", true);
         return;
       }
-      fallbacks.forEach((spec, idx) => {
+      const eff = normalizeEffortUi(nextEffort);
+      try {
+        const res = await api("/api/provider/model-effort", {
+          method: "POST",
+          body: JSON.stringify({ providerId, model, reasoningEffort: eff })
+        });
+        state = res.state;
+        document.querySelectorAll(`.fb-effort-select[data-model-spec="${cssEsc(spec)}"]`).forEach((sel) => {
+          sel.value = eff;
+          sel.classList.toggle("has-effort", Boolean(eff));
+        });
+        toast(eff ? `已保存 · ${model} 思考档位：${formatEffortShortLabel(eff)}` : `已保存 · ${model} 思考档位：默认`);
+      } catch (e) {
+        toast("保存模型思考档位失败：" + e.message, true);
+      }
+    }
+
+    function renderFallbackItems(profileKey, models) {
+      const box = document.querySelector(`[data-fb-list="${cssEsc(profileKey)}"]`);
+      if (!box) return;
+      box.innerHTML = "";
+      box._models = [...models];
+      box._fallbacks = models.slice(1);
+      if (!models.length) {
+        box.innerHTML = '<span class="hint">暂无绑定模型，请从下方选择并添加（第 1 位自动作为首选）。</span>';
+        return;
+      }
+      models.forEach((spec, idx) => {
+        const isPrimary = idx === 0;
+        const ownEffort = getModelOwnEffort(spec);
+        const upstreamMeta = getModelUpstreamReasoning(spec);
+        const upstreamHint = upstreamMeta
+          ? `已从上游读取思考档位${upstreamMeta.efforts.length ? `：${upstreamMeta.efforts.join(" / ")}` : ""}${upstreamMeta.defaultEffort ? `（默认：${upstreamMeta.defaultEffort}）` : ""}`
+          : "上游未声明思考档位，使用内置通用档位（默认=不注入）";
         const row = document.createElement("div");
-        row.className = "fb-item";
+        row.className = `fb-item${isPrimary ? " is-primary" : ""}`;
         row.draggable = true;
         row.dataset.idx = String(idx);
-        row.title = `按住拖动调整顺序 · ${spec}`;
+        row.title = `按住拖动调整顺位（第 1 位为首选） · ${spec}`;
         row.innerHTML = `
           <span class="fb-label">
             <span class="fb-drag-handle" aria-hidden="true">⠿</span>
-            <span>#${idx + 1} · ${escapeHtml(formatModelSpecLabel(spec))}</span>
+            <span class="fb-rank-badge${isPrimary ? " primary" : ""}">${isPrimary ? "★ 首选" : `#${idx + 1}`}</span>
+            <span class="fb-model-text">${escapeHtml(formatModelSpecLabel(spec, { showEffortTag: false }))}</span>
           </span>
-          <button type="button" class="btn danger sm" style="flex-shrink:0;" title="移除备用模型">✕</button>
+          <span class="fb-actions">
+            ${upstreamMeta ? `<span class="fb-upstream-tag" title="${escapeHtml(upstreamHint)}">上游</span>` : ""}
+            <select class="fb-effort-select${ownEffort ? " has-effort" : ""}" data-model-spec="${escapeHtml(spec)}" title="${escapeHtml(upstreamHint)}">
+              ${buildInlineModelEffortOptions(ownEffort, upstreamMeta)}
+            </select>
+            ${!isPrimary ? '<button type="button" class="btn sm fb-top-btn" style="padding:2px 6px;font-size:11px;" title="设为首选（移至第 1 位）">↑</button>' : ""}
+            <button type="button" class="btn danger sm fb-del-btn" style="padding:2px 6px;font-size:11px;" title="移除此模型">✕</button>
+          </span>
         `;
 
         row.addEventListener("dragstart", (e) => {
+          if (e.target && e.target.closest && e.target.closest("select, button")) {
+            e.preventDefault();
+            return;
+          }
           _fbDragState = { profileKey, fromIdx: idx };
           row.classList.add("dragging");
           if (e.dataTransfer) {
@@ -2152,17 +2311,43 @@
           if (fromIdx === idx) return;
           const rect = row.getBoundingClientRect();
           const isTop = (e.clientY - rect.top) < rect.height / 2;
-          const list = [...(box._fallbacks || [])];
+          const list = [...(box._models || [])];
           const [moved] = list.splice(fromIdx, 1);
           let insertAt = isTop ? idx : idx + 1;
           if (fromIdx < insertAt) insertAt -= 1;
           list.splice(insertAt, 0, moved);
           renderFallbackItems(profileKey, list);
-          autoSaveRouting("已保存 · 备用模型顺序");
+          const primaryLabel = list[0] ? parseModelSpecParts(list[0]).model : "";
+          autoSaveRouting(primaryLabel ? `已保存 · 顺序已更新（首选：${primaryLabel}）` : "已保存 · 模型顺序");
         });
 
-        const delBtn = row.querySelector("button");
-        if (delBtn) delBtn.onclick = (e) => { e.stopPropagation(); removeFallback(profileKey, idx); };
+        const effortEl = row.querySelector(".fb-effort-select");
+        if (effortEl) {
+          effortEl.addEventListener("mousedown", (e) => e.stopPropagation());
+          effortEl.addEventListener("click", (e) => e.stopPropagation());
+          effortEl.addEventListener("change", (e) => {
+            e.stopPropagation();
+            effortEl.classList.toggle("has-effort", Boolean(effortEl.value));
+            updateRouteModelEffort(spec, effortEl.value);
+          });
+        }
+        const topBtn = row.querySelector(".fb-top-btn");
+        if (topBtn) {
+          topBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+          topBtn.onclick = (e) => {
+            e.stopPropagation();
+            const list = [...(box._models || [])];
+            const [picked] = list.splice(idx, 1);
+            list.unshift(picked);
+            renderFallbackItems(profileKey, list);
+            autoSaveRouting(`已保存 · 已将 ${parseModelSpecParts(picked).model} 设为首选`);
+          };
+        }
+        const delBtn = row.querySelector(".fb-del-btn");
+        if (delBtn) {
+          delBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+          delBtn.onclick = (e) => { e.stopPropagation(); removeFallback(profileKey, idx); };
+        }
         box.appendChild(row);
       });
     }
@@ -2177,27 +2362,28 @@
     }
 
     function addFallback(profileKey) {
-      const sel = document.querySelector(`.fb-add-select[data-profile="${profileKey}"]`);
+      const keyEsc = cssEsc(profileKey);
+      const sel = document.querySelector(`.fb-add-select[data-profile="${keyEsc}"]`);
       const val = sel?.value;
       if (!val) return;
-      const box = document.querySelector(`[data-fb-list="${profileKey}"]`);
-      const list = [...(box?._fallbacks || [])];
+      const box = document.querySelector(`[data-fb-list="${keyEsc}"]`);
+      const list = [...(box?._models || [])];
       if (list.includes(val)) {
-        toast("该备用模型已在容灾链中");
+        toast("该模型已在路由队列中");
         return;
       }
       list.push(val);
       renderFallbackItems(profileKey, list);
       if (sel) sel.value = "";
-      autoSaveRouting("已保存 · 已添加备用模型");
+      autoSaveRouting(list.length === 1 ? "已保存 · 已添加为首选模型" : "已保存 · 已添加到路由队列");
     }
 
     function removeFallback(profileKey, idx) {
-      const box = document.querySelector(`[data-fb-list="${profileKey}"]`);
-      const list = [...(box?._fallbacks || [])];
+      const box = document.querySelector(`[data-fb-list="${cssEsc(profileKey)}"]`);
+      const list = [...(box?._models || [])];
       list.splice(idx, 1);
       renderFallbackItems(profileKey, list);
-      autoSaveRouting("已保存 · 已移除备用模型");
+      autoSaveRouting("已保存 · 已移除模型");
     }
 
     async function saveRoutingSettings(opts = {}) {
@@ -2205,17 +2391,17 @@
       const origProfiles = state.config.routing?.profiles || {};
       for (const [key, orig] of Object.entries(origProfiles)) {
         const keyEsc = cssEsc(key);
-        const primaryEl = document.querySelector(`.prof-primary[data-profile="${keyEsc}"]`);
         const effortEl = document.querySelector(`.prof-effort[data-profile="${keyEsc}"]`);
         const fbBox = document.querySelector(`[data-fb-list="${keyEsc}"]`);
+        const queue = Array.isArray(fbBox?._models) ? fbBox._models : buildUnifiedModelQueue(orig);
         routingProfiles[key] = {
           label: orig.label || key,
           description: orig.description || "",
           defaultMode: orig.defaultMode || "",
           reasoningEffort: effortEl ? normalizeEffortUi(effortEl.value) : normalizeEffortUi(orig.reasoningEffort),
           systemPrompt: orig.systemPrompt || "",
-          primary: primaryEl ? primaryEl.value : orig.primary,
-          fallbacks: fbBox?._fallbacks || orig.fallbacks || []
+          primary: queue[0] || "",
+          fallbacks: queue.slice(1)
         };
       }
       const payload = {
@@ -2264,8 +2450,8 @@
       const isEdit = Boolean(profileKey);
       const routing = state.config.routing || { defaultProfile: "default", profiles: {} };
       const prof = isEdit ? (routing.profiles?.[profileKey] || {}) : {};
-      const curPrimaryEl = isEdit ? document.querySelector(`.prof-primary[data-profile="${profileKey}"]`) : null;
-      const curPrimary = curPrimaryEl ? curPrimaryEl.value : (prof.primary || "");
+      const fbBox = isEdit ? document.querySelector(`[data-fb-list="${cssEsc(profileKey)}"]`) : null;
+      const curPrimary = fbBox?._models?.[0] ?? (prof.primary || "");
 
       document.getElementById("prof-modal-is-edit").value = isEdit ? "true" : "false";
       document.getElementById("prof-modal-title").textContent = isEdit ? `编辑调度角色设定 (${profileKey})` : "新建自定义调度角色";
@@ -2325,8 +2511,11 @@
         return;
       }
 
-      const fbBox = document.querySelector(`[data-fb-list="${key}"]`);
-      const existingFallbacks = fbBox?._fallbacks || state.config.routing?.profiles?.[key]?.fallbacks || [];
+      const fbBox = document.querySelector(`[data-fb-list="${cssEsc(key)}"]`);
+      const prevQueue = Array.isArray(fbBox?._models)
+        ? fbBox._models
+        : buildUnifiedModelQueue(state.config.routing?.profiles?.[key]);
+      const existingFallbacks = prevQueue.filter((m) => m && m !== primary);
 
       try {
         const res = await api("/api/routing/profile", {

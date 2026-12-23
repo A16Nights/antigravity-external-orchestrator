@@ -12,7 +12,8 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { OrchestratorStore, PROVIDER_PRESETS } from "../../lib/store.mjs";
 import { syncAgentsRuleFile, getAgentsRuleStatus } from "../../lib/rules-sync.mjs";
-import { fetchProviderModels, testProvider } from "../../lib/llm-client.mjs";
+import { testProvider } from "../../lib/llm-client.mjs";
+import { fetchProviderModelsWithMeta } from "../../lib/reasoning-effort.mjs";
 import { generateOnce } from "../../lib/executor.mjs";
 import { getRunSnapshotInfo, rollbackRunSnapshot } from "../../lib/guard-snapshot.mjs";
 
@@ -282,12 +283,20 @@ const server = http.createServer(async (req, res) => {
           timeoutMs: Number(body.timeoutMs || existing?.timeoutMs || 20000),
           headers
         };
-        const models = await fetchProviderModels(probeTarget);
+        const { models, upstreamModelReasoning } = await fetchProviderModelsWithMeta(probeTarget);
         if (body.save && existing && models.length > 0) {
           const merged = Array.from(new Set([...(existing.models || []), ...models]));
-          store.upsertProvider({ id: existing.id, name: existing.name, protocol: existing.protocol, baseUrl: existing.baseUrl, models: merged });
+          const mergedUpstream = { ...(existing.upstreamModelReasoning || {}), ...(upstreamModelReasoning || {}) };
+          store.upsertProvider({
+            id: existing.id,
+            name: existing.name,
+            protocol: existing.protocol,
+            baseUrl: existing.baseUrl,
+            models: merged,
+            upstreamModelReasoning: mergedUpstream
+          });
         }
-        sendJson(res, 200, { models, state: buildStatePayload() });
+        sendJson(res, 200, { models, upstreamModelReasoning, state: buildStatePayload() });
         return;
       }
       if (req.method === "POST" && pathname === "/api/routing") {
@@ -296,6 +305,40 @@ const server = http.createServer(async (req, res) => {
         if (body?.worker && body.worker.enabled !== undefined) {
           syncAgentsRuleFile(Boolean(body.worker.enabled), { dataDir: store.dataDir });
         }
+        sendJson(res, 200, { ok: true, state: buildStatePayload() });
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/provider/model-effort") {
+        const body = await readBody(req);
+        const providerId = String(body.providerId || "").trim();
+        const model = String(body.model || "").trim();
+        if (!providerId || !model) {
+          sendJson(res, 400, { error: "缺少 providerId 或 model" });
+          return;
+        }
+        const existing = store.getProvider(providerId);
+        if (!existing) {
+          sendJson(res, 404, { error: `未找到渠道：${providerId}` });
+          return;
+        }
+        const nextMap = { ...(existing.modelReasoningEffort || {}) };
+        const eff = String(body.reasoningEffort || "").trim();
+        if (!eff || eff === "default") {
+          delete nextMap[model];
+        } else {
+          nextMap[model] = eff;
+        }
+        const nextModels = Array.isArray(existing.models) && existing.models.includes(model)
+          ? existing.models
+          : [...(existing.models || []), model];
+        store.upsertProvider({
+          id: existing.id,
+          name: existing.name,
+          protocol: existing.protocol,
+          baseUrl: existing.baseUrl,
+          models: nextModels,
+          modelReasoningEffort: nextMap
+        });
         sendJson(res, 200, { ok: true, state: buildStatePayload() });
         return;
       }
