@@ -26,9 +26,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function readPluginVersion() {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "plugin.json"), "utf8"));
-    return String(raw?.version || "1.9.2");
+    return String(raw?.version || "1.9.3");
   } catch {
-    return "1.9.2";
+    return "1.9.3";
   }
 }
 const PLUGIN_VERSION = readPluginVersion();

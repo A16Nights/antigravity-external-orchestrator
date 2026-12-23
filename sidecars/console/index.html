@@ -349,8 +349,8 @@
     }
     .fb-effort-select {
       width: auto;
-      min-width: 72px;
-      max-width: 92px;
+      min-width: 82px;
+      max-width: 128px;
       padding: 2px 6px;
       font-size: 11px;
       height: 24px;
@@ -963,13 +963,13 @@
         <div class="field">
           <label>思考档位（可选，默认不覆盖）</label>
           <select id="pg-effort">
-            <option value="">默认（跟随角色 / 模型配置）</option>
-            <option value="none">关闭思考 (none)</option>
-            <option value="minimal">极简思考 (minimal)</option>
-            <option value="low">低档思考 (low)</option>
-            <option value="medium">中档思考 (medium)</option>
-            <option value="high">高档思考 (high)</option>
-            <option value="xhigh">超高思考 (xhigh)</option>
+            <option value="">default</option>
+            <option value="none">none</option>
+            <option value="minimal">minimal</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+            <option value="xhigh">xhigh</option>
           </select>
         </div>
         <div class="field">
@@ -1034,13 +1034,13 @@
       <div class="field">
         <label>渠道默认思考档位（可选）</label>
         <select id="pm-default-effort">
-          <option value="">默认思考档位（不额外传参，由模型原生决定）</option>
-          <option value="none">关闭思考 (none)</option>
-          <option value="minimal">极简思考 (minimal)</option>
-          <option value="low">低档思考 (low)</option>
-          <option value="medium">中档思考 (medium)</option>
-          <option value="high">高档思考 (high)</option>
-          <option value="xhigh">超高思考 (xhigh)</option>
+          <option value="">default</option>
+          <option value="none">none</option>
+          <option value="minimal">minimal</option>
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+          <option value="xhigh">xhigh</option>
         </select>
         <div class="hint">单个模型未单独指定思考档位时使用此项；设为「默认思考档位」时不向下游注入思考参数，兼容所有模型。</div>
       </div>
@@ -1120,13 +1120,13 @@
       <div class="field">
         <label>角色思考档位（可选）</label>
         <select id="prof-modal-effort">
-          <option value="">默认（跟随所选模型的思考档位）</option>
-          <option value="none">关闭思考 (none)</option>
-          <option value="minimal">极简思考 (minimal)</option>
-          <option value="low">低档思考 (low)</option>
-          <option value="medium">中档思考 (medium)</option>
-          <option value="high">高档思考 (high)</option>
-          <option value="xhigh">超高思考 (xhigh)</option>
+          <option value="">off</option>
+          <option value="none">none</option>
+          <option value="minimal">minimal</option>
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+          <option value="xhigh">xhigh</option>
         </select>
       </div>
       <div class="field">
@@ -1164,13 +1164,13 @@
     let modalFetchedModels = [];
 
     const REASONING_EFFORT_OPTIONS = [
-      { value: "", label: "默认思考档位", shortLabel: "默认" },
-      { value: "none", label: "关闭思考 (none)", shortLabel: "关闭" },
-      { value: "minimal", label: "极简思考 (minimal)", shortLabel: "极简" },
-      { value: "low", label: "低档思考 (low)", shortLabel: "低" },
-      { value: "medium", label: "中档思考 (medium)", shortLabel: "中" },
-      { value: "high", label: "高档思考 (high)", shortLabel: "高" },
-      { value: "xhigh", label: "超高思考 (xhigh)", shortLabel: "超高" }
+      { value: "", label: "default", shortLabel: "default" },
+      { value: "none", label: "none", shortLabel: "none" },
+      { value: "minimal", label: "minimal", shortLabel: "minimal" },
+      { value: "low", label: "low", shortLabel: "low" },
+      { value: "medium", label: "medium", shortLabel: "medium" },
+      { value: "high", label: "high", shortLabel: "high" },
+      { value: "xhigh", label: "xhigh", shortLabel: "xhigh" }
     ];
 
     function normalizeEffortUi(val) {
@@ -1182,10 +1182,10 @@
     function formatEffortShortLabel(val) {
       const norm = normalizeEffortUi(val);
       const found = REASONING_EFFORT_OPTIONS.find((o) => o.value === norm);
-      return found ? found.shortLabel : "默认";
+      return found ? found.shortLabel : "default";
     }
 
-    function buildEffortSelectOptions(selectedValue, defaultLabel = "默认思考档位", compact = false) {
+    function buildEffortSelectOptions(selectedValue, defaultLabel = "default", compact = false) {
       const cur = normalizeEffortUi(selectedValue);
       return REASONING_EFFORT_OPTIONS.map((o) => {
         const text = o.value === "" ? defaultLabel : (compact ? o.shortLabel : o.label);
@@ -1772,7 +1772,7 @@
           modalDefaultModel = m;
           renderModalModels();
         };
-        chip.innerHTML = `<span>${isDef ? "★ " : ""}${escapeHtml(m)}</span><select class="chip-effort${curEff ? " effort-active" : ""}" title="该模型的思考档位（默认=不覆盖/跟随渠道默认）">${buildEffortSelectOptions(curEff, "默认", true)}</select><button type="button" class="link-btn" title="移除">×</button>`;
+        chip.innerHTML = `<span>${isDef ? "★ " : ""}${escapeHtml(m)}</span><select class="chip-effort${curEff ? " effort-active" : ""}" title="Reasoning effort">${buildEffortSelectOptions(curEff, "default", true)}</select><button type="button" class="link-btn" title="移除">×</button>`;
         const effSel = chip.querySelector("select");
         effSel.onclick = (e) => e.stopPropagation();
         effSel.onchange = (e) => {
@@ -2099,7 +2099,7 @@
           <div class="field" style="margin-bottom:0;">
             <label>统一思考档位覆盖（默认关闭，不控制单个模型）</label>
             <select class="prof-effort" data-profile="${escapeHtml(key)}">
-              ${buildEffortSelectOptions(prof.reasoningEffort || "", "关闭（不控制，按各模型单独设置）")}
+              ${buildEffortSelectOptions(prof.reasoningEffort || "", "off")}
             </select>
           </div>
         `;
@@ -2188,24 +2188,16 @@
 
     function buildInlineModelEffortOptions(currentEffort, upstreamMeta = null) {
       const cur = normalizeEffortUi(currentEffort);
-      const labelMap = {
-        none: "关闭",
-        minimal: "极低",
-        low: "低",
-        medium: "中",
-        high: "高",
-        xhigh: "极高"
-      };
       const defaultLabel = upstreamMeta?.defaultEffort
-        ? `默认(上游:${labelMap[upstreamMeta.defaultEffort] || upstreamMeta.defaultEffort})`
-        : "默认";
+        ? `default (upstream: ${upstreamMeta.defaultEffort})`
+        : "default";
       const baseList = upstreamMeta?.efforts?.length
         ? [...upstreamMeta.efforts]
         : ["none", "minimal", "low", "medium", "high", "xhigh"];
       if (cur && !baseList.includes(cur)) {
         baseList.push(cur);
       }
-      const opts = [["", defaultLabel], ...baseList.map((v) => [v, labelMap[v] || v])];
+      const opts = [["", defaultLabel], ...baseList.map((v) => [v, v])];
       return opts.map(([val, label]) =>
         `<option value="${val}"${cur === val ? " selected" : ""}>${label}</option>`
       ).join("");
@@ -2228,7 +2220,7 @@
           sel.value = eff;
           sel.classList.toggle("has-effort", Boolean(eff));
         });
-        toast(eff ? `已保存 · ${model} 思考档位：${formatEffortShortLabel(eff)}` : `已保存 · ${model} 思考档位：默认`);
+        toast(eff ? `已保存 · ${model} 思考档位：${eff}` : `已保存 · ${model} 思考档位：default`);
       } catch (e) {
         toast("保存模型思考档位失败：" + e.message, true);
       }
