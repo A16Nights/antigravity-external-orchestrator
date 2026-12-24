@@ -233,6 +233,99 @@
         font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
         font-size: 11.5px;
       }
+
+      /* 宽屏会话阅读弹窗 */
+      .eo-thread-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 9990;
+        background: rgba(2, 6, 23, 0.78);
+        backdrop-filter: blur(6px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 14px;
+      }
+      .eo-thread-modal-backdrop.hidden { display: none !important; }
+      .eo-thread-modal {
+        width: min(96vw, 1380px);
+        height: 92vh;
+        max-height: 92vh;
+        display: flex;
+        flex-direction: column;
+        border-radius: 14px;
+        background: var(--panel, #0f172a);
+        border: 1px solid rgba(56, 189, 248, 0.32);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
+        overflow: hidden;
+      }
+      .eo-thread-modal-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border, rgba(148, 163, 184, 0.18));
+        background: var(--panel-2, rgba(15, 23, 42, 0.85));
+        flex-shrink: 0;
+      }
+      .eo-thread-modal-title-wrap {
+        min-width: 0;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .eo-thread-modal-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--ink, #f1f5f9);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .eo-thread-modal-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 12px;
+      }
+      .eo-thread-modal-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .eo-thread-modal-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 16px 20px 24px 20px;
+      }
+      .eo-thread-modal-body .eo-chat-stream {
+        max-height: none;
+        overflow: visible;
+        gap: 18px;
+      }
+      .eo-thread-modal-body .eo-msg-user {
+        max-width: 82%;
+        font-size: 13.5px;
+        padding: 11px 16px;
+      }
+      .eo-thread-modal-body .eo-msg-assistant {
+        padding: 14px 16px;
+        gap: 10px;
+      }
+      .eo-thread-modal-body .eo-assistant-md {
+        font-size: 13.5px;
+        line-height: 1.7;
+      }
+      .eo-thread-modal-body .eo-tool-pre,
+      .eo-thread-modal-body .eo-thought-body {
+        max-height: 420px;
+        font-size: 12px;
+      }
     `;
     document.head.appendChild(style);
   }
@@ -474,5 +567,120 @@
         </div>
       </div>
     `;
+  };
+
+  function ensureThreadModal() {
+    let backdrop = document.getElementById("eo-thread-modal-backdrop");
+    if (backdrop) return backdrop;
+    backdrop = document.createElement("div");
+    backdrop.id = "eo-thread-modal-backdrop";
+    backdrop.className = "modal-backdrop eo-thread-modal-backdrop hidden";
+    backdrop.innerHTML = `
+      <div class="eo-thread-modal" role="dialog" aria-modal="true">
+        <div class="eo-thread-modal-head">
+          <div class="eo-thread-modal-title-wrap">
+            <div class="eo-thread-modal-title" id="eo-tm-title">会话详情</div>
+            <div class="eo-thread-modal-meta" id="eo-tm-meta"></div>
+          </div>
+          <div class="eo-thread-modal-actions">
+            <button type="button" class="btn sm" id="eo-tm-toggle-all">展开全部步骤</button>
+            <button type="button" class="btn sm" id="eo-tm-close">关闭 (Esc)</button>
+          </div>
+        </div>
+        <div class="eo-thread-modal-body" id="eo-tm-body"></div>
+      </div>
+    `;
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) window.eoCloseThreadModal();
+    });
+    backdrop.querySelector("#eo-tm-close").onclick = () => window.eoCloseThreadModal();
+    backdrop.querySelector("#eo-tm-toggle-all").onclick = () => {
+      const body = document.getElementById("eo-tm-body");
+      const btn = document.getElementById("eo-tm-toggle-all");
+      if (!body || !btn) return;
+      const details = Array.from(body.querySelectorAll("details"));
+      const shouldOpen = details.some((d) => !d.open);
+      details.forEach((d) => { d.open = shouldOpen; });
+      btn.textContent = shouldOpen ? "折叠全部步骤" : "展开全部步骤";
+    };
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !backdrop.classList.contains("hidden")) {
+        window.eoCloseThreadModal();
+      }
+    });
+    document.body.appendChild(backdrop);
+    return backdrop;
+  }
+
+  window.eoCloseThreadModal = function () {
+    const backdrop = document.getElementById("eo-thread-modal-backdrop");
+    if (backdrop) backdrop.classList.add("hidden");
+  };
+
+  function renderModalContent(detail) {
+    const titleEl = document.getElementById("eo-tm-title");
+    const metaEl = document.getElementById("eo-tm-meta");
+    const bodyEl = document.getElementById("eo-tm-body");
+    const toggleBtn = document.getElementById("eo-tm-toggle-all");
+    if (!bodyEl) return;
+    if (toggleBtn) toggleBtn.textContent = "展开全部步骤";
+    const turns = Array.isArray(detail?.thread?.turns) && detail.thread.turns.length > 0
+      ? detail.thread.turns
+      : (detail ? [detail] : []);
+    const first = turns[0] || detail || {};
+    const latest = turns[turns.length - 1] || detail || {};
+    const statusLabel = typeof window.formatRunStatusLabel === "function" ? window.formatRunStatusLabel(latest.status) : (latest.status || "");
+    const statusClass = latest.status === "completed" ? "ok" : latest.status === "failed" ? "danger" : latest.status === "running" ? "" : "warn";
+    if (titleEl) {
+      titleEl.textContent = first.task || first.taskPreview || "会话详情";
+    }
+    if (metaEl) {
+      metaEl.innerHTML = `
+        <span class="badge ${statusClass}">${esc(statusLabel)}</span>
+        ${turns.length > 1 ? `<span class="badge" style="background:rgba(56,189,248,0.14);color:#38bdf8;">💬 ${turns.length} 轮连续对话</span>` : ""}
+        ${latest.model ? `<span class="badge neutral">${esc(latest.providerId ? `${latest.providerId} : ${latest.model}` : latest.model)}</span>` : ""}
+        ${window.eoRenderContextMeter(latest, { detailed: true })}
+      `;
+    }
+    bodyEl.innerHTML = `
+      <div class="eo-chat-stream">
+        ${turns.map((t, i) => renderTurnHtml(t, i, turns.length)).join("")}
+      </div>
+    `;
+    bodyEl.scrollTop = 0;
+  }
+
+  window.eoOpenThreadModal = async function (runId) {
+    const backdrop = ensureThreadModal();
+    const bodyEl = document.getElementById("eo-tm-body");
+    const titleEl = document.getElementById("eo-tm-title");
+    const metaEl = document.getElementById("eo-tm-meta");
+    backdrop.classList.remove("hidden");
+    const cached = typeof window.runDetailsCache === "object" && window.runDetailsCache ? window.runDetailsCache[runId] : null;
+    if (cached) {
+      renderModalContent(cached);
+    } else {
+      if (titleEl) titleEl.textContent = "正在加载会话...";
+      if (metaEl) metaEl.innerHTML = "";
+      if (bodyEl) bodyEl.innerHTML = '<div class="hint" style="padding:20px;">正在加载完整会话内容...</div>';
+    }
+    try {
+      const apiFn = typeof window.api === "function" ? window.api : null;
+      const res = apiFn
+        ? await apiFn("/api/run?id=" + encodeURIComponent(runId))
+        : await fetch("/api/run?id=" + encodeURIComponent(runId)).then((r) => r.json());
+      if (res?.run) {
+        if (typeof window.runDetailsCache === "object" && window.runDetailsCache) {
+          window.runDetailsCache[runId] = res.run;
+        }
+        if (!backdrop.classList.contains("hidden")) {
+          renderModalContent(res.run);
+        }
+      }
+    } catch (e) {
+      if (bodyEl && !cached) {
+        bodyEl.innerHTML = `<div class="hint" style="color:var(--danger);padding:20px;">加载失败：${esc(e?.message || String(e))}</div>`;
+      }
+    }
   };
 })();

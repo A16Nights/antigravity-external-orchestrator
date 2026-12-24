@@ -2961,8 +2961,9 @@
               ${r.fallbackUsed ? '<span class="badge warn">已触发 Fallback</span>' : ""}
               <span style="font-size:12px;color:var(--muted);">${escapeHtml(r.providerId || "-")} : ${escapeHtml(r.model || "-")}</span>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div style="display:flex;align-items:center;gap:6px;">
               <span style="font-size:11.5px;color:var(--muted);">${formatTime(r.startedAt)}</span>
+              ${!batchSelectMode ? `<button class="btn sm run-action-btn" style="padding:2px 8px;font-size:11px;" title="在宽屏弹窗中查看完整会话" onclick="event.stopPropagation(); window.eoOpenThreadModal && window.eoOpenThreadModal('${escapeHtml(r.id)}')">⛶ 放大</button>` : ""}
               ${!batchSelectMode ? `<button class="btn sm run-action-btn" style="padding:2px 8px;font-size:11px;" onclick="event.stopPropagation(); archiveThreadRuns(${threadIdsAttr})">归档</button>` : ""}
             </div>
           </div>
@@ -3019,6 +3020,7 @@
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
               <span style="font-size:11.5px;color:var(--muted);">归档于 ${formatTime(r.archivedAt || r.startedAt)}</span>
+              <button class="btn sm run-action-btn" style="padding:2px 8px;font-size:11px;" title="在宽屏弹窗中查看完整会话" onclick="event.stopPropagation(); window.eoOpenThreadModal && window.eoOpenThreadModal('${escapeHtml(r.id)}')">⛶ 放大</button>
               <button class="btn sm run-action-btn" style="padding:2px 8px;font-size:11px;" onclick="event.stopPropagation(); unarchiveSingleRun('${escapeHtml(r.id)}')">恢复</button>
               <button class="btn danger sm run-action-btn" style="padding:2px 8px;font-size:11px;" onclick="event.stopPropagation(); confirmDeleteArchived('${escapeHtml(r.id)}')">删除</button>
             </div>
