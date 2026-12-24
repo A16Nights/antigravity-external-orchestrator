@@ -1413,8 +1413,28 @@
 
     function isUserInteractingForAutoRefresh() {
       if (document.hidden || document.querySelector(".modal-backdrop:not(.hidden), .az-confirm-mask")) return true;
+      if (typeof _fbDragState !== "undefined" && _fbDragState) return true;
+      try {
+        if (window.getSelection && String(window.getSelection()).trim().length > 0) return true;
+      } catch {}
       const el = document.activeElement;
       return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+    }
+
+    let _lastSilentStateSig = "";
+    function buildSilentStateSignature(st) {
+      try {
+        return JSON.stringify({
+          master: st?.config?.worker?.enabled,
+          providers: (st?.config?.providers || []).map((p) => [p.id, p.enabled, p.defaultModel, p.defaultReasoningEffort, p.modelReasoningEffort, p.lastTest?.at]),
+          breakers: st?.breakerStates || {},
+          active: (st?.activeRuns || []).map((r) => [r.runId, r.status, r.step, r.currentAction, r.updatedAt, r.contextTokens]),
+          runs: (st?.runs || []).map((r) => [r.id, r.status, r.steps, r.finishedAt, r.contextTokens, r.archived]),
+          archived: (st?.archivedRuns || []).map((r) => [r.id, r.archivedAt])
+        });
+      } catch {
+        return "";
+      }
     }
 
     let _autoRefreshBusy = false;
@@ -1439,11 +1459,56 @@
       const next = await api("/api/state");
       // 请求期间可能已开始编辑，回写前再次检查。
       if (silent && isUserInteractingForAutoRefresh()) return;
+      const nextSig = buildSilentStateSignature(next);
+      if (silent && nextSig && nextSig === _lastSilentStateSig) {
+        return;
+      }
+      _lastSilentStateSig = nextSig;
       state = next;
       renderAll({ silent });
     }
 
+    function captureUiScrollAndDetails() {
+      const winX = window.scrollX || 0;
+      const winY = window.scrollY || 0;
+      const streamScrolls = {};
+      document.querySelectorAll(".run-card").forEach((card) => {
+        const key = card.dataset.runCardId;
+        if (!key) return;
+        const stream = card.querySelector(".eo-chat-stream, .trace-scroll");
+        if (stream) streamScrolls[key] = stream.scrollTop;
+      });
+      const openDetails = new Set();
+      document.querySelectorAll(".run-card").forEach((card) => {
+        const key = card.dataset.runCardId;
+        if (!key) return;
+        card.querySelectorAll("details").forEach((d, idx) => {
+          if (d.open) openDetails.add(`${key}::${idx}`);
+        });
+      });
+      return { winX, winY, streamScrolls, openDetails };
+    }
+
+    function restoreUiScrollAndDetails(snap) {
+      if (!snap) return;
+      document.querySelectorAll(".run-card").forEach((card) => {
+        const key = card.dataset.runCardId;
+        if (!key) return;
+        card.querySelectorAll("details").forEach((d, idx) => {
+          if (snap.openDetails.has(`${key}::${idx}`)) d.open = true;
+        });
+        const stream = card.querySelector(".eo-chat-stream, .trace-scroll");
+        if (stream && snap.streamScrolls[key] !== undefined) {
+          stream.scrollTop = snap.streamScrolls[key];
+        }
+      });
+      if (window.scrollX !== snap.winX || window.scrollY !== snap.winY) {
+        window.scrollTo(snap.winX, snap.winY);
+      }
+    }
+
     function renderAll({ silent = false } = {}) {
+      const scrollSnap = silent ? captureUiScrollAndDetails() : null;
       const providers = state.config.providers || [];
       const activeCount = providers.filter((p) => p.enabled && (p.hasApiKey || /127\.0\.0\.1|localhost/.test(p.baseUrl))).length;
       const masterOn = state.config?.worker?.enabled !== false;
@@ -1464,6 +1529,7 @@
       renderRuns();
       renderArchivedRuns();
       if (!silent) renderPlaygroundSelectors();
+      if (scrollSnap) restoreUiScrollAndDetails(scrollSnap);
     }
 
     function renderPresetButtons() {
@@ -2877,6 +2943,7 @@
       for (const r of runs) {
         const card = document.createElement("div");
         card.className = "run-card";
+        card.dataset.runCardId = r.threadId || r.id;
         const statusClass = r.status === "completed" ? "ok" : r.status === "failed" ? "danger" : r.status === "running" ? "" : "warn";
         const isOpen = expandedRunIds.has(r.id);
         const detail = runDetailsCache[r.id];
@@ -2938,6 +3005,7 @@
       for (const r of archived) {
         const card = document.createElement("div");
         card.className = "run-card";
+        card.dataset.runCardId = r.threadId || r.id;
         const statusClass = r.status === "completed" ? "ok" : r.status === "failed" ? "danger" : r.status === "running" ? "" : "warn";
         const isOpen = expandedRunIds.has(r.id);
         const detail = runDetailsCache[r.id];
