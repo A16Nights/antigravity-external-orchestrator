@@ -20,6 +20,7 @@ import { getRunSnapshotInfo, rollbackRunSnapshot } from "../../lib/guard-snapsho
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = path.join(__dirname, "index.html");
 const V15_JS_PATH = path.join(__dirname, "v15-panels.js");
+const THREAD_UI_JS_PATH = path.join(__dirname, "thread-ui.js");
 const store = new OrchestratorStore();
 // 启动时按 config.worker.enabled 对齐静态 rules/AGENTS.md（开启且已激活时不改写磁盘）
 syncAgentsRuleFile(store.isMasterEnabled(), { dataDir: store.dataDir });
@@ -159,6 +160,17 @@ const server = http.createServer(async (req, res) => {
     if (fs.existsSync(V15_JS_PATH)) {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
       res.end(fs.readFileSync(V15_JS_PATH, "utf8"));
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not Found");
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/thread-ui.js") {
+    if (fs.existsSync(THREAD_UI_JS_PATH)) {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(fs.readFileSync(THREAD_UI_JS_PATH, "utf8"));
       return;
     }
     res.writeHead(404);
@@ -442,7 +454,14 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         const snapshot = getRunSnapshotInfo(store.dataDir, id);
-        sendJson(res, 200, { run: { ...run, snapshot } });
+        const thread = store.getRunThread(id);
+        if (thread && Array.isArray(thread.turns)) {
+          thread.turns = thread.turns.map((t) => ({
+            ...t,
+            snapshot: getRunSnapshotInfo(store.dataDir, t.id || id)
+          }));
+        }
+        sendJson(res, 200, { run: { ...run, snapshot, thread } });
         return;
       }
       if (req.method === "POST" && pathname === "/api/run/abort") {

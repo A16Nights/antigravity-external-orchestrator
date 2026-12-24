@@ -26,9 +26,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function readPluginVersion() {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "plugin.json"), "utf8"));
-    return String(raw?.version || "1.9.3");
+    return String(raw?.version || "1.10.0");
   } catch {
-    return "1.9.3";
+    return "1.10.0";
   }
 }
 const PLUGIN_VERSION = readPluginVersion();
@@ -104,14 +104,14 @@ const TOOLS = [
   },
   {
     name: "worker_cancel",
-    description: "主动中止后台派单，或清理已完成但不再需要收取的提醒。",
+    description: "主动中止运行中的后台派单（实时中断 HTTP 与正在执行的终端子进程、释放写域锁与并发槽位），或清理已完成但不再需要收取的提醒。支持传 runIds 或 cancelAll: true 一键取消全部运行中任务。",
     inputSchema: {
       type: "object",
       properties: {
-        runIds: { type: "array", items: { type: "string" }, minItems: 1 },
-        reason: { type: "string" }
+        runIds: { type: "array", items: { type: "string" }, description: "要取消的后台任务 runId 列表（传 cancelAll: true 时可省略）" },
+        cancelAll: { type: "boolean", description: "设为 true 时一键取消全部正在运行的后台任务并清理待收割提醒" },
+        reason: { type: "string", description: "可选：取消原因说明" }
       },
-      required: ["runIds"],
       additionalProperties: false
     }
   },
@@ -220,7 +220,7 @@ async function dispatchTool(name, args = {}) {
     case "worker_generate":
       return dispatchGenerateBackground(store, bgRuns, { ...args, ignoreMasterSwitch: false });
     case "worker_cancel":
-      return bgRuns.cancel(store, args);
+      return await bgRuns.cancel(store, args);
     case "worker_wait":
       return await bgRuns.wait(store, args);
     case "worker_test_provider":

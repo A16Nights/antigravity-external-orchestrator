@@ -2867,7 +2867,9 @@
           : '<div class="card">当前没有正在运行的外部执行手任务，点击上方「显示全部」可查看历史记录~</div>';
         return;
       }
-      const runs = state.runs || [];
+      const runs = typeof window.eoGroupRunsByThread === "function"
+        ? window.eoGroupRunsByThread(state.runs || [])
+        : (state.runs || []);
       if (!runs.length) {
         box.innerHTML = '<div class="card">暂无执行记录，主脑委派任务后这里会实时展示进度和结果~</div>';
         return;
@@ -2879,12 +2881,14 @@
         const isOpen = expandedRunIds.has(r.id);
         const detail = runDetailsCache[r.id];
         const isChecked = selectedRunIds.has(r.id);
+        const threadIdsAttr = escapeHtml(JSON.stringify(r.threadRunIds || [r.id]));
         card.innerHTML = `
           <div class="run-head">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               ${batchSelectMode ? `<input type="checkbox" class="run-batch-chk" style="width:auto;cursor:pointer;" ${isChecked ? "checked" : ""} onclick="event.stopPropagation(); toggleSelectRun('${escapeHtml(r.id)}', this.checked)" />` : ""}
               <span class="badge ${statusClass}">${escapeHtml(formatRunStatusLabel(r.status))}</span>
               <span class="badge neutral">${r.kind === "generate" ? "单轮生成" : (r.mode ? "自主执行 · " + escapeHtml(r.mode) : "自主执行")}</span>
+              ${r.turnCount > 1 ? `<span class="badge" style="background:rgba(56,189,248,0.14);color:#38bdf8;">💬 ${r.turnCount} 轮</span>` : ""}
               ${renderProfileBadgeHtml(r)}
               ${normalizeEffortUi(r.reasoningEffort) ? `<span class="badge" style="background:rgba(124,156,255,0.16);color:var(--accent);">思考: ${escapeHtml(formatEffortShortLabel(r.reasoningEffort))}</span>` : ""}
               ${r.fallbackUsed ? '<span class="badge warn">已触发 Fallback</span>' : ""}
@@ -2892,13 +2896,13 @@
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <span style="font-size:11.5px;color:var(--muted);">${formatTime(r.startedAt)}</span>
-              ${!batchSelectMode ? `<button class="btn sm run-action-btn" style="padding:2px 8px;font-size:11px;" onclick="event.stopPropagation(); archiveSingleRun('${escapeHtml(r.id)}')">归档</button>` : ""}
+              ${!batchSelectMode ? `<button class="btn sm run-action-btn" style="padding:2px 8px;font-size:11px;" onclick="event.stopPropagation(); archiveThreadRuns(${threadIdsAttr})">归档</button>` : ""}
             </div>
           </div>
-          <div class="run-title">${escapeHtml(r.taskPreview || "(无标题)")}</div>
+          <div class="run-title">${escapeHtml(r.firstTaskPreview || r.taskPreview || "(无标题)")}</div>
           <div class="run-meta">
             <span>步数: ${r.steps || 0}</span>
-            <span>Tokens: ${r.usage?.totalTokens || 0}</span>
+            ${typeof window.eoRenderContextMeter === "function" ? window.eoRenderContextMeter(r) : `<span>Tokens: ${r.usage?.totalTokens || 0}</span>`}
             <span>耗时: ${r.durationMs ? (r.durationMs / 1000).toFixed(2) + "s" : "-"}</span>
             <span>文件变动: +${r.createdCount || 0} / ~${r.modifiedCount || 0}</span>
             ${r.cwd ? `<span>目录: ${escapeHtml(r.cwd)}</span>` : ""}
@@ -2919,7 +2923,9 @@
     }
 
     function renderArchivedRuns() {
-      const archived = state.archivedRuns || [];
+      const archived = typeof window.eoGroupRunsByThread === "function"
+        ? window.eoGroupRunsByThread(state.archivedRuns || [])
+        : (state.archivedRuns || []);
       const badge = document.getElementById("archived-count-badge");
       if (badge) badge.textContent = String(archived.length);
       const box = document.getElementById("archived-runs-list");
@@ -2949,10 +2955,10 @@
               <button class="btn danger sm run-action-btn" style="padding:2px 8px;font-size:11px;" onclick="event.stopPropagation(); confirmDeleteArchived('${escapeHtml(r.id)}')">删除</button>
             </div>
           </div>
-          <div class="run-title">${escapeHtml(r.taskPreview || "(无标题)")}</div>
+          <div class="run-title">${escapeHtml(r.firstTaskPreview || r.taskPreview || "(无标题)")}</div>
           <div class="run-meta">
             <span>步数: ${r.steps || 0}</span>
-            <span>Tokens: ${r.usage?.totalTokens || 0}</span>
+            ${typeof window.eoRenderContextMeter === "function" ? window.eoRenderContextMeter(r) : `<span>Tokens: ${r.usage?.totalTokens || 0}</span>`}
             <span>耗时: ${r.durationMs ? (r.durationMs / 1000).toFixed(2) + "s" : "-"}</span>
             <span>文件变动: +${r.createdCount || 0} / ~${r.modifiedCount || 0}</span>
             ${r.cwd ? `<span>目录: ${escapeHtml(r.cwd)}</span>` : ""}
@@ -3044,6 +3050,9 @@
     }
 
     function renderRunDetailHtml(detail) {
+      if (typeof window.eoRenderThreadDetail === "function") {
+        return window.eoRenderThreadDetail(detail);
+      }
       if (!detail) return '<div class="run-detail"><span class="hint">正在加载完整轨迹...</span></div>';
       const files = [
         ...(detail.createdFiles || []).map((f) => `[新建] ${f}`),
@@ -3092,6 +3101,19 @@
         renderArchivedRuns();
       } catch (e) {
         toast("加载详情失败：" + e.message, true);
+      }
+    }
+
+    async function archiveThreadRuns(ids) {
+      const list = Array.isArray(ids) ? ids.filter(Boolean) : [ids].filter(Boolean);
+      if (!list.length) return;
+      try {
+        const res = await api("/api/runs/archive", { method: "POST", body: JSON.stringify({ ids: list }) });
+        state = res.state;
+        renderAll();
+        toast(list.length > 1 ? `已将整条会话（${list.length} 轮）归档到归档箱` : "已归档到归档箱");
+      } catch (e) {
+        toast(e.message, true);
       }
     }
 
@@ -3464,5 +3486,6 @@
 </script>
 
 <script src="/v15-panels.js"></script>
+<script src="/thread-ui.js"></script>
 </body>
 </html>

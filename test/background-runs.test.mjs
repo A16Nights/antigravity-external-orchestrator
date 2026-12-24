@@ -392,8 +392,8 @@ for (const kind of ["execute", "generate"]) {
         : dispatchWorkerTaskBackground(store, bg, { task: "slow", cwd: dir, mode: "edit", allowedPaths: ["a.txt"] });
       await started;
       const start = Date.now();
-      const cancelled = bg.cancel(store, { runIds: [runId] });
-      assert.equal(cancelled.items[0].state, "cancelling");
+      const cancelled = await bg.cancel(store, { runIds: [runId] });
+      assert.ok(["aborted", "cancelling"].includes(cancelled.items[0].state));
       const result = await bg.wait(store, { runId, timeoutSec: 1 });
       assert.equal(result.results[0]?.status, "aborted");
       assert.equal(await closed, false);
@@ -425,7 +425,7 @@ test("pending results survive restart, wait reports others and cancel clears fin
     const restarted = new BackgroundRunManager({ pendingFile });
     assert.deepEqual(restarted.listUncollected(), other);
     const disk = { getRun: id => id === "second" ? { status: "failed" } : null };
-    const cancelled = restarted.cancel(disk, { runIds: ["second", "unknown"] });
+    const cancelled = await restarted.cancel(disk, { runIds: ["second", "unknown"] });
     assert.equal(cancelled.alreadyFinishedCount, 1);
     assert.equal(cancelled.missingCount, 1);
     assert.deepEqual(readUncollectedRuns(pendingFile), []);
@@ -452,7 +452,7 @@ test("PreInvocation reminds native models only while completed runs are uncollec
     const { injectSteps } = invoke();
     assert.equal(injectSteps.length, 1);
     assert.ok(injectSteps[0].systemMessage.systemMessage.includes(runId));
-    assert.equal(bg.cancel(null, { runId }).alreadyFinishedCount, 1);
+    assert.equal((await bg.cancel(null, { runId })).alreadyFinishedCount, 1);
     assert.deepEqual(invoke(), {});
   } finally {
     rmTmp(dir);
