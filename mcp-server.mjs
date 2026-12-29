@@ -117,7 +117,7 @@ const TOOLS = [
   },
   {
     name: "worker_wait",
-    description: "等待并回收一个或多个后台派发任务（background: true）的执行结果。支持 mode='any'（任一完成即返回先验收）或 mode='all'（全部完成返回）；超时不报错，直接返回已完成结果与仍在跑任务的实时步数与进度。",
+    description: "等待并回收一个或多个后台派发任务的执行结果。支持 mode='any'（任一完成即返回先验收）或 mode='all'（全部完成返回）；超时不报错，直接返回已完成结果与仍在跑任务的实时步数与进度。",
     inputSchema: {
       type: "object",
       required: ["runIds"],

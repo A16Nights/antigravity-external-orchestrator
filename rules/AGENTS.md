@@ -10,7 +10,7 @@
   - **长文本起草 / 总结 / 翻译 / 格式批量转换** → 直接用 `worker_generate(profile: "fast" 或 "default")`。
 - **并发后台派单（全量异步，拒绝干等计时器）**：
   - `worker_execute` 与 `worker_generate` 现已全量采用后台异步派单：每次调用毫秒级返回 `runId`（无需传 `background` 参数，不再提供同步阻塞等待，不阻塞主脑且彻底规避 3 分钟 MCP 超时）；可同轮并发派发多个写域不重叠的子代理（写域重叠时沙箱会自动排队防冲突）。
-  - 派发后主脑立即并行推进自身工作，手头告一段落后调用 `worker_wait(runIds: [...], mode: "any" | "all", timeoutSec: 30)` 增量回收结果并验收（超时不报错，返回已完成结果与仍在跑任务的实时步数）。
+  - 派发后按依赖自主判断：手头有不冲突的独立工作就同步并行推进，告一段落后调用 `worker_wait(runIds: [...], mode: "any" | "all", timeoutSec: 30)` 增量回收结果并验收（超时不报错，返回已完成结果与仍在跑任务的实时步数）；若后续步骤强依赖后台结果、主脑暂无独立任务，直接等待回收即可，不必强行抢活。
   - **本轮交付前收齐结果（含零延迟原生守望）**：凡属于本轮交付的后台派单，必须收齐结果并验收后再结束对话。若需等待长任务且不阻塞主脑，可优先用原生后台命令挂起 `node scripts/watch-runs.mjs --run-ids <id>` 实现跑完零延迟自动唤醒，或配合 `worker_wait` / 宿主 `schedule` 收尾。
   - **用户中途打断或改方向时立刻秒停**：当用户中途下达新指令、改变方案或要求停止旧任务时，**严禁调用 `worker_wait` 等待旧任务跑完**，必须立刻调用 `worker_cancel(runIds: [...])`（或 `worker_cancel(cancelAll: true)`）秒杀在途请求与终端子进程、立即释放写域锁与并发槽位，再马上执行新指令。
   - **处理未收割提醒**：`PreInvocation` 钩子和工具回传的 `uncollectedCompletedRuns` 会提示已完成但未收取的任务。收到提醒后及时用 `worker_wait` 收取，或用 `worker_cancel` 清理不再需要的结果。
